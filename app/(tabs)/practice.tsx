@@ -19,6 +19,8 @@ import {
   useWindowDimensions
 } from 'react-native';
 import { SeoHead } from '@/components/seo-head';
+import { StatusMessage, type MessageTone } from '@/components/status-message';
+import { AppIcon } from '@/components/ui/app-icon';
 import { WordRequestModal } from '@/components/word-request-modal';
 import {
   DICTIONARY_API_BASE_URL,
@@ -83,6 +85,7 @@ export default function PracticeScreen() {
   const [turnCount, setTurnCount] = useState(0);
   const [endTime, setEndTime] = useState<Date | null>(null);
   const [message, setMessage] = useState("");
+  const [messageTone, setMessageTone] = useState<MessageTone>("neutral");
   const [isGameOver, setIsGameOver] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [startTime, setStartTime] = useState<Date | null>(null);
@@ -104,7 +107,8 @@ export default function PracticeScreen() {
       if (isMounted && word) {
         setTargetWord(word);
         setRevealedPrefix(word[0]);
-        setMessage(`"${word.length} letters. Starts with "${word[0]}"`);
+        setMessage(`${word.length} letters. Starts with "${word[0]}"`);
+        setMessageTone("neutral");
         
         // If the user already has a saved name, they won't see the rules modal.
         // Start the game timer immediately once the word is ready.
@@ -331,7 +335,8 @@ export default function PracticeScreen() {
       setHintedLettersCount(prev => prev + 1);
       setUserInput('');
       setRejectedWord(null);
-      setMessage(`💡 Hint: The next letter is "${nextLetter}"`);
+      setMessage(`Hint: The next letter is "${nextLetter}"`);
+      setMessageTone("hint");
     };
 
     if (Platform.OS === 'web') {
@@ -354,14 +359,14 @@ export default function PracticeScreen() {
   };
 
   const getStatsString = () => {
-    const hintsUsedStr = hintCount > 0 ? `💡 Hints used: ${hintCount}\n` : '';
+    const hintsUsedStr = hintCount > 0 ? `Hints used: ${hintCount}\n` : '';
     return (
-      `🐸 #WordFrog Practice\n` +
-      `🔄 Solved in ${turnCount} turns\n` +
+      `#WordFrog Practice\n` +
+      `Turns: ${turnCount}\n` +
       hintsUsedStr +
-      `⏱️ Time: ${getTimeElapsed()}\n` +
-      `🏆 Score: ${calculateScore()}\n\n` +
-      `Play here: wordfrog.superjeffc.com`
+      `Time: ${getTimeElapsed()}\n` +
+      `Score: ${calculateScore()}\n\n` +
+      `Play at wordfrog.superjeffc.com`
     );
   };
 
@@ -399,7 +404,8 @@ export default function PracticeScreen() {
     if (word) {
       setTargetWord(word);
       setRevealedPrefix(word[0]);
-      setMessage(`"${word.length} letters. Starts with "${word[0]}"`);
+      setMessage(`${word.length} letters. Starts with "${word[0]}"`);
+      setMessageTone("neutral");
       const now = new Date();
       setStartTime(now);
       setCurrentTime(now);
@@ -419,13 +425,15 @@ export default function PracticeScreen() {
     setRejectedWord(null);
 
     if (usedWords.includes(guess)) {
-      setMessage(`❌ You already used "${guess}"!`);
+      setMessage(`You already used "${guess}".`);
+      setMessageTone("error");
       setUserInput('');
       return;
     }
 
     if (!guess.startsWith(revealedPrefix)) {
-      setMessage(`❌ Must start with "${revealedPrefix}"`);
+      setMessage(`Must start with "${revealedPrefix}".`);
+      setMessageTone("error");
       setUserInput('');
       return;
     }
@@ -445,7 +453,8 @@ export default function PracticeScreen() {
         
         const data = await response.json();
         if (!data.valid) {
-          setMessage(`❌ "${guess}" isn't in our dictionary!`);
+          setMessage(`"${guess}" isn't in our dictionary.`);
+          setMessageTone("error");
           if (isRequestableWord(guess)) {
             setRejectedWord(guess);
           }
@@ -455,7 +464,8 @@ export default function PracticeScreen() {
         }
       } catch (error) {
         console.error("Failed to validate word:", error);
-        setMessage("⚠️ Connection error. Could not verify word.");
+        setMessage("Connection error. Could not verify word.");
+        setMessageTone("warning");
         setIsValidating(false);
         return;
       }
@@ -472,12 +482,14 @@ export default function PracticeScreen() {
       setIsGameOver(true);
       setHintedLettersCount(0);
 
-      setMessage("BULLSEYE! 🐸🏆\n\nYou solved the practice word!");
+      setMessage("BULLSEYE!\n\nYou solved the practice word!");
+      setMessageTone("win");
       return;
     }
 
     if (revealedPrefix.length === TARGET_WORD.length - 1) {
-      setMessage(`❌ "${guess}" is not the secret word!`);
+      setMessage(`"${guess}" is not the secret word.`);
+      setMessageTone("error");
       setUserInput('');
       return;
     }
@@ -490,7 +502,8 @@ export default function PracticeScreen() {
     setUserInput('');
     setHintedLettersCount(prev => Math.max(0, prev - 1));
 
-    setMessage(`✅ Nice! Next letter: ${nextLetter}`);
+    setMessage(`Nice! Next letter: ${nextLetter}`);
+    setMessageTone("success");
   };
 
   const handleKeyPress = (key: string) => {
@@ -524,11 +537,14 @@ export default function PracticeScreen() {
     setRequestedWords(prev => (prev.includes(result.word) ? prev : [...prev, result.word]));
     setRejectedWord(null);
     if (result.status === 'submitted') {
-      setMessage(`📩 Submitted "${result.word}" for dictionary review!`);
+      setMessage(`Submitted "${result.word}" for dictionary review.`);
+      setMessageTone("success");
     } else if (result.status === 'already_requested') {
-      setMessage(`ℹ️ "${result.word}" has already been requested for review.`);
+      setMessage(`"${result.word}" has already been requested for review.`);
+      setMessageTone("info");
     } else {
-      setMessage(`✅ "${result.word}" is already in the dictionary!`);
+      setMessage(`"${result.word}" is already in the dictionary.`);
+      setMessageTone("success");
     }
   };
 
@@ -674,9 +690,7 @@ export default function PracticeScreen() {
         </View>
 
         <View style={styles.inputArea}>
-          <Text style={[styles.messageText, isGameOver && styles.winMessage]}>
-            {message}
-          </Text>
+          <StatusMessage text={message} tone={messageTone} />
 
           {!isGameOver && rejectedWord && !requestedWords.includes(rejectedWord) && (
             <TouchableOpacity
@@ -685,8 +699,9 @@ export default function PracticeScreen() {
               activeOpacity={0.7}
               testID="request-word-inline-btn"
             >
+              <AppIcon name="plus-circle" size={15} color="#2e7d32" />
               <Text style={styles.requestWordBtnText}>
-                📝 Request &quot;{rejectedWord}&quot; for dictionary
+                Request &quot;{rejectedWord}&quot; for dictionary
               </Text>
             </TouchableOpacity>
           )}
@@ -698,17 +713,21 @@ export default function PracticeScreen() {
               </Text>
 
               {hintCount > 0 && (
-                <Text style={styles.hintPenaltyText}>
-                  ⚠️ Score includes a penalty for using {hintCount} hint{hintCount > 1 ? 's' : ''}.
-                </Text>
+                <View style={styles.hintPenaltyRow}>
+                  <AppIcon name="alert-triangle" size={15} color="#d32f2f" />
+                  <Text style={styles.hintPenaltyText}>
+                    Score includes a penalty for using {hintCount} hint{hintCount > 1 ? 's' : ''}.
+                  </Text>
+                </View>
               )}
 
               <TouchableOpacity style={styles.playAgainBtn} onPress={handlePlayAgain}>
-                <Text style={styles.buttonText}>PLAY AGAIN 🐸</Text>
+                <Text style={styles.buttonText}>PLAY AGAIN</Text>
               </TouchableOpacity>
 
               <TouchableOpacity style={styles.definitionBtn} onPress={openDefinition}>
-                <Text style={styles.definitionText}>📖 See Definition</Text>
+                <AppIcon name="book-open" size={17} color="#2e7d32" />
+                <Text style={styles.definitionText}>See Definition</Text>
               </TouchableOpacity>
 
               <TouchableOpacity style={styles.shareBtn} onPress={handleShare}>
@@ -728,7 +747,8 @@ export default function PracticeScreen() {
                 onPress={handleGetHint}
                 activeOpacity={0.7}
               >
-                <Text style={styles.hintBtnText}>💡 GET HINT</Text>
+                <AppIcon name="lightbulb" size={17} color="#d97706" />
+                <Text style={styles.hintBtnText}>GET HINT</Text>
               </TouchableOpacity>
 
               <View style={styles.keyboardContainer}>
@@ -799,13 +819,16 @@ export default function PracticeScreen() {
                 Submit words starting with revealed letters to jump. Hit the target word to win.
               </Text>
 
-              <Text style={[styles.ruleItem, { color: '#d32f2f', fontWeight: '600' }]}>
-                ⚠️ Practice scores are not submitted to the leaderboard.
-              </Text>
+              <View style={styles.ruleWarningRow}>
+                <AppIcon name="alert-triangle" size={15} color="#d32f2f" />
+                <Text style={styles.ruleWarningText}>
+                  Practice scores are not submitted to the leaderboard.
+                </Text>
+              </View>
 
               <View style={styles.tipBox}>
                 <Text style={styles.tipText}>
-                  💡 <Text style={styles.bold}>Have Fun!</Text> Practice mode is the best place to try new strategies or expand your vocabulary.
+                  <Text style={styles.bold}>Have Fun!</Text> Practice mode is the best place to try new strategies or expand your vocabulary.
                 </Text>
               </View>
             </View>
@@ -907,6 +930,10 @@ const styles = StyleSheet.create({
   inputArea: { width: '100%', alignItems: 'center' },
   messageText: { marginBottom: 15, fontSize: 17, fontWeight: '600', color: '#444', textAlign: 'center', minHeight: 25 },
   requestWordBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     backgroundColor: '#e8f5e9',
     borderColor: '#66bb6a',
     borderWidth: 1.5,
@@ -937,6 +964,10 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   hintBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
     backgroundColor: '#fffbeb',
     borderColor: '#f59e0b',
     borderWidth: 2,
@@ -978,12 +1009,32 @@ const styles = StyleSheet.create({
     borderWidth: 2.5,
     backgroundColor: '#f1f8e9',
   },
+  hintPenaltyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: 15,
+  },
   hintPenaltyText: {
     fontSize: 14,
     color: '#d32f2f',
     fontWeight: '600',
-    marginBottom: 15,
     textAlign: 'center',
+    flexShrink: 1,
+  },
+  ruleWarningRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: Platform.OS === 'android' ? 5 : 15,
+  },
+  ruleWarningText: {
+    fontSize: Platform.OS === 'android' ? 12 : 15,
+    color: '#d32f2f',
+    fontWeight: '600',
+    lineHeight: 22,
+    flexShrink: 1,
   },
   historyContainer: { marginTop: 30, alignItems: 'center', paddingHorizontal: 20 },
   historyTitle: { fontSize: 13, fontWeight: 'bold', color: '#558b2f', textTransform: 'uppercase', marginBottom: 4 },
@@ -1100,6 +1151,10 @@ const styles = StyleSheet.create({
   },
 
   definitionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
     marginBottom: 20,
     paddingVertical: 10,
     paddingHorizontal: 20,
@@ -1107,8 +1162,6 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     borderColor: '#a5d6a7',
-    alignItems: 'center',
-    justifyContent: 'center',
     width: '100%',
   },
   definitionText: {

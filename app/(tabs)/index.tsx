@@ -22,6 +22,8 @@ import {
 } from 'react-native';
 
 import { SeoHead } from '@/components/seo-head';
+import { StatusMessage, type MessageTone } from '@/components/status-message';
+import { AppIcon } from '@/components/ui/app-icon';
 import { WordRequestModal } from '@/components/word-request-modal';
 import {
   DICTIONARY_API_BASE_URL,
@@ -92,6 +94,7 @@ export default function App() {
   const [turnCount, setTurnCount] = useState(0);
   const [endTime, setEndTime] = useState<Date | null>(null);
   const [message, setMessage] = useState("");
+  const [messageTone, setMessageTone] = useState<MessageTone>("neutral");
   const [isGameOver, setIsGameOver] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [startTime, setStartTime] = useState<Date | null>(null);
@@ -192,7 +195,8 @@ export default function App() {
         if (isMounted && word) {
           setTargetWord(word);
           setRevealedPrefix(word[0]);
-          setMessage(`"${word.length} letters. Starts with "${word[0]}"`);
+          setMessage(`${word.length} letters. Starts with "${word[0]}"`);
+          setMessageTone("neutral");
         }
 
         // 2. Check saved user name & solved status
@@ -624,7 +628,8 @@ export default function App() {
       setHintedLettersCount(prev => prev + 1);
       setUserInput('');
       setRejectedWord(null);
-      setMessage(`💡 Hint: The next letter is "${nextLetter}"`);
+      setMessage(`Hint: The next letter is "${nextLetter}"`);
+      setMessageTone("hint");
     };
 
     if (Platform.OS === 'web') {
@@ -648,15 +653,15 @@ export default function App() {
 
   const getStatsString = () => {
     let today = new Date().toLocaleDateString('en-CA');
-    const hintsUsedStr = hintCount > 0 ? `💡 Hints used: ${hintCount}\n` : '';
+    const hintsUsedStr = hintCount > 0 ? `Hints used: ${hintCount}\n` : '';
 
     return (
-      `🐸 #WordFrog on ${today}\n` +
-      `🔄 Solved in ${turnCount} turns\n` +
+      `#WordFrog (${today})\n` +
+      `Turns: ${turnCount}\n` +
       hintsUsedStr +
-      `⏱️ Time: ${getTimeElapsed()}\n` +
-      `🏆 Score: ${calculateScore()}\n\n` +
-      `Play here: wordfrog.superjeffc.com`
+      `Time: ${getTimeElapsed()}\n` +
+      `Score: ${calculateScore()}\n\n` +
+      `Play at wordfrog.superjeffc.com`
     );
   };
 
@@ -703,13 +708,15 @@ export default function App() {
     setRejectedWord(null);
 
     if (usedWords.includes(guess)) {
-      setMessage(`❌ You already used "${guess}"!`);
+      setMessage(`You already used "${guess}".`);
+      setMessageTone("error");
       setUserInput('');
       return;
     }
 
     if (!guess.startsWith(revealedPrefix)) {
-      setMessage(`❌ Must start with "${revealedPrefix}"`);
+      setMessage(`Must start with "${revealedPrefix}".`);
+      setMessageTone("error");
       setUserInput('');
       return;
     }
@@ -729,7 +736,8 @@ export default function App() {
         
         const data = await response.json();
         if (!data.valid) {
-          setMessage(`❌ "${guess}" isn't in our dictionary!`);
+          setMessage(`"${guess}" isn't in our dictionary.`);
+          setMessageTone("error");
           if (isRequestableWord(guess)) {
             setRejectedWord(guess);
           }
@@ -739,7 +747,8 @@ export default function App() {
         }
       } catch (error) {
         console.error("Failed to validate word:", error);
-        setMessage("⚠️ Connection error. Could not verify word.");
+        setMessage("Connection error. Could not verify word.");
+        setMessageTone("warning");
         setIsValidating(false);
         return;
       }
@@ -776,12 +785,14 @@ export default function App() {
         autoSubmitScore(nowScore, newId);
       }
 
-      setMessage("BULLSEYE! 🐸🏆\n\nCome back tomorrow for another word!");
+      setMessage("BULLSEYE!\n\nCome back tomorrow for another word!");
+      setMessageTone("win");
       return;
     }
 
     if (revealedPrefix.length === TARGET_WORD.length - 1) {
-      setMessage(`❌ "${guess}" is not the secret word!`);
+      setMessage(`"${guess}" is not the secret word.`);
+      setMessageTone("error");
       setUserInput('');
       return;
     }
@@ -794,7 +805,8 @@ export default function App() {
     setUserInput('');
     setHintedLettersCount(prev => Math.max(0, prev - 1));
 
-    setMessage(`✅ Nice! Next letter: ${nextLetter}`);
+    setMessage(`Nice! Next letter: ${nextLetter}`);
+    setMessageTone("success");
   };
 
   const handleKeyPress = (key: string) => {
@@ -828,11 +840,14 @@ export default function App() {
     setRequestedWords(prev => (prev.includes(result.word) ? prev : [...prev, result.word]));
     setRejectedWord(null);
     if (result.status === 'submitted') {
-      setMessage(`📩 Submitted "${result.word}" for dictionary review!`);
+      setMessage(`Submitted "${result.word}" for dictionary review.`);
+      setMessageTone("success");
     } else if (result.status === 'already_requested') {
-      setMessage(`ℹ️ "${result.word}" has already been requested for review.`);
+      setMessage(`"${result.word}" has already been requested for review.`);
+      setMessageTone("info");
     } else {
-      setMessage(`✅ "${result.word}" is already in the dictionary!`);
+      setMessage(`"${result.word}" is already in the dictionary.`);
+      setMessageTone("success");
     }
   };
 
@@ -913,7 +928,10 @@ export default function App() {
 
         {alreadySolved ? (
           <View style={styles.alreadySolvedContainer}>
-            <Text style={styles.alreadySolvedEmoji}>🐸🎉</Text>
+            <Image
+              source={require('../../assets/images/froghead.webp')}
+              style={styles.alreadySolvedMascot}
+            />
             <Text style={styles.alreadySolvedText}>{"You have already solved today's puzzle!"}</Text>
             <Text style={styles.alreadySolvedSubtext}>Come back tomorrow for another word.</Text>
             
@@ -925,7 +943,7 @@ export default function App() {
                 style={styles.continueBtn}
                 onPress={() => router.navigate('/practice')}
               >
-                <Text style={styles.continueBtnText}>PLAY PRACTICE MODE 🐸</Text>
+                <Text style={styles.continueBtnText}>PLAY PRACTICE MODE</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -1001,9 +1019,7 @@ export default function App() {
             </View>
 
             <View style={styles.inputArea}>
-              <Text style={[styles.messageText, isGameOver && styles.winMessage]}>
-                {message}
-              </Text>
+              <StatusMessage text={message} tone={messageTone} />
 
               {!isGameOver && rejectedWord && !requestedWords.includes(rejectedWord) && (
                 <TouchableOpacity
@@ -1012,8 +1028,9 @@ export default function App() {
                   activeOpacity={0.7}
                   testID="request-word-inline-btn"
                 >
+                  <AppIcon name="plus-circle" size={15} color="#2e7d32" />
                   <Text style={styles.requestWordBtnText}>
-                    📝 Request &quot;{rejectedWord}&quot; for dictionary
+                    Request &quot;{rejectedWord}&quot; for dictionary
                   </Text>
                 </TouchableOpacity>
               )}
@@ -1025,9 +1042,12 @@ export default function App() {
                   </Text>
 
                   {hintCount > 0 && (
-                    <Text style={styles.hintPenaltyText}>
-                      ⚠️ Score includes a penalty for using {hintCount} hint{hintCount > 1 ? 's' : ''}.
-                    </Text>
+                    <View style={styles.hintPenaltyRow}>
+                      <AppIcon name="alert-triangle" size={15} color="#d32f2f" />
+                      <Text style={styles.hintPenaltyText}>
+                        Score includes a penalty for using {hintCount} hint{hintCount > 1 ? 's' : ''}.
+                      </Text>
+                    </View>
                   )}
 
                   {!hasSubmitted ? (
@@ -1047,17 +1067,21 @@ export default function App() {
                         {isSubmitting ? (
                           <ActivityIndicator color="#fff" />
                         ) : (
-                          <Text style={styles.buttonText}>SUBMIT SCORE 🐸</Text>
+                          <Text style={styles.buttonText}>SUBMIT SCORE</Text>
                         )}
                       </TouchableOpacity>
                     </View>
                   ) : (
-                    <Text style={styles.submittedText}>✓ Score Submitted!</Text>
+                    <View style={styles.submittedRow}>
+                      <AppIcon name="check-circle" size={18} color="#2e7d32" />
+                      <Text style={styles.submittedText}>Score Submitted</Text>
+                    </View>
                   )}
 
                   {/* --- DEFINITION BUTTON --- */}
                   <TouchableOpacity style={styles.definitionBtn} onPress={openDefinition}>
-                    <Text style={styles.definitionText}>📖 See Definition</Text>
+                    <AppIcon name="book-open" size={17} color="#2e7d32" />
+                    <Text style={styles.definitionText}>See Definition</Text>
                   </TouchableOpacity>
                   {/* ------------------------- */}
 
@@ -1074,7 +1098,7 @@ export default function App() {
                       style={styles.practiceWinBtn}
                       onPress={() => router.navigate('/practice')}
                     >
-                      <Text style={styles.practiceWinBtnText}>PLAY RANDOM WORD 🐸</Text>
+                      <Text style={styles.practiceWinBtnText}>PLAY RANDOM WORD</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -1094,7 +1118,8 @@ export default function App() {
                     onPress={handleGetHint}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.hintBtnText}>💡 GET HINT</Text>
+                    <AppIcon name="lightbulb" size={17} color="#d97706" />
+                    <Text style={styles.hintBtnText}>GET HINT</Text>
                   </TouchableOpacity>
 
                   {/* On-Screen Keyboard */}
@@ -1171,9 +1196,12 @@ export default function App() {
               </Text>
 
               {/* Separate line for the restriction */}
-              <Text style={[styles.ruleItem, { color: '#d32f2f', fontWeight: '600' }]}>
-                ⚠️ Previous guesses cannot be re-used!
-              </Text>
+              <View style={styles.ruleWarningRow}>
+                <AppIcon name="alert-triangle" size={15} color="#d32f2f" />
+                <Text style={styles.ruleWarningText}>
+                  Previous guesses cannot be re-used!
+                </Text>
+              </View>
 
               <Text style={styles.ruleItem}>
                 <Text style={styles.bold}>3. Take the Leap: </Text>
@@ -1182,12 +1210,12 @@ export default function App() {
 
               <Text style={styles.ruleItem}>
                 <Text style={styles.bold}>4. Need a Hand?: </Text>
-                Use the <Text style={styles.bold}>💡 Hint</Text> button to see the next letter without submitting a word. Beware: this comes with a <Text style={styles.bold}>final score penalty</Text>!
+                Use the <Text style={styles.bold}>Hint</Text> button to see the next letter without submitting a word. Beware: this comes with a <Text style={styles.bold}>final score penalty</Text>!
               </Text>
 
               <View style={styles.tipBox}>
                 <Text style={styles.tipText}>
-                  💡 <Text style={styles.bold}>Pro Tip:</Text> Every word you guess counts as a turn. Be strategic to keep your turns low!
+                  <Text style={styles.bold}>Pro Tip:</Text> Every word you guess counts as a turn. Be strategic to keep your turns low!
                 </Text>
               </View>
             </View>
@@ -1293,6 +1321,10 @@ const styles = StyleSheet.create({
   inputArea: { width: '100%', alignItems: 'center' },
   messageText: { marginBottom: 15, fontSize: 17, fontWeight: '600', color: '#444', textAlign: 'center', minHeight: 25 },
   requestWordBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     backgroundColor: '#e8f5e9',
     borderColor: '#66bb6a',
     borderWidth: 1.5,
@@ -1317,6 +1349,10 @@ const styles = StyleSheet.create({
   copyLink: { marginTop: 15 },
   copyLinkText: { color: '#558b2f', textDecorationLine: 'underline', fontWeight: '600' },
   hintBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
     backgroundColor: '#fffbeb',
     borderColor: '#f59e0b',
     borderWidth: 2,
@@ -1358,12 +1394,32 @@ const styles = StyleSheet.create({
     borderWidth: 2.5,
     backgroundColor: '#f1f8e9',
   },
+  hintPenaltyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: 15,
+  },
   hintPenaltyText: {
     fontSize: 14,
     color: '#d32f2f',
     fontWeight: '600',
-    marginBottom: 15,
     textAlign: 'center',
+    flexShrink: 1,
+  },
+  ruleWarningRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: Platform.OS === 'android' ? 5 : 15,
+  },
+  ruleWarningText: {
+    fontSize: Platform.OS === 'android' ? 12 : 15,
+    color: '#d32f2f',
+    fontWeight: '600',
+    lineHeight: 22,
+    flexShrink: 1,
   },
   historyContainer: { marginTop: 30, alignItems: 'center', paddingHorizontal: 20 },
   historyTitle: { fontSize: 13, fontWeight: 'bold', color: '#558b2f', textTransform: 'uppercase', marginBottom: 4 },
@@ -1498,6 +1554,10 @@ const styles = StyleSheet.create({
   },
 
   definitionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
     marginBottom: 20,
     paddingVertical: 10,
     paddingHorizontal: 20,
@@ -1593,11 +1653,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 20,
   },
+  submittedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: 20,
+  },
   submittedText: {
     color: '#2e7d32',
     fontWeight: 'bold',
     fontSize: 18,
-    marginBottom: 20,
   },
   welcomeContainer: {
     position: 'absolute',
@@ -1644,8 +1710,10 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 3,
   },
-  alreadySolvedEmoji: {
-    fontSize: 48,
+  alreadySolvedMascot: {
+    width: 64,
+    height: 64,
+    resizeMode: 'contain',
     marginBottom: 15,
   },
   alreadySolvedText: {

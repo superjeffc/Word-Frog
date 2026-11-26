@@ -1,4 +1,5 @@
 import { SeoHead } from '@/components/seo-head';
+import { AppIcon } from '@/components/ui/app-icon';
 import { ROUTE_SEO } from '@/constants/seo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
@@ -145,10 +146,16 @@ const LeaderboardScreen = () => {
           </Text>
         </View>
 
-        <Text style={[styles.username, isMe && styles.myText]}>
-          {displayName}
-          {isMe ? " 🐸" : ""}
-        </Text>
+        <View style={styles.usernameContainer}>
+          <Text style={[styles.username, isMe && styles.myText]} numberOfLines={1}>
+            {displayName}
+          </Text>
+          {isMe ? (
+            <View style={styles.youBadge}>
+              <Text style={styles.youBadgeText}>YOU</Text>
+            </View>
+          ) : null}
+        </View>
 
         <Text style={styles.scoreText}>
           {displayScore}
@@ -177,17 +184,21 @@ const LeaderboardScreen = () => {
     <View style={styles.container}>
       <SeoHead {...ROUTE_SEO.leaderboard} />
       <View style={styles.header}>
-        <Text style={styles.title}>🏆 Leaderboard</Text>
+        <View style={styles.titleRow}>
+          <AppIcon name="trophy" size={22} color="#166534" />
+          <Text style={styles.title}>Leaderboard</Text>
+        </View>
         <TouchableOpacity
           onPress={onRefresh}
           style={[styles.refreshBtn, (loading || refreshing) && { opacity: 0.5 }]}
           disabled={loading || refreshing}
           activeOpacity={0.6}
+          accessibilityLabel="Refresh leaderboard"
         >
           {showRefreshedText ? (
             <Text style={styles.refreshedText}>Refreshed!</Text>
           ) : (
-            <Text style={styles.refreshIcon}>↻</Text>
+            <AppIcon name="refresh" size={20} color="#166534" />
           )}
         </TouchableOpacity>
       </View>
@@ -226,6 +237,12 @@ const styles = StyleSheet.create({
     borderBottomColor: '#d1fae5',
     position: 'relative',
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
   title: { fontSize: Platform.OS === 'android' ? 20 : 24, fontWeight: '900', color: '#166534' },
   refreshBtn: {
     position: 'absolute',
@@ -252,7 +269,26 @@ const styles = StyleSheet.create({
   rankContainer: { width: 50 },
   rankText: { fontSize: 18, fontWeight: 'bold', color: '#6b7280' },
   topThree: { color: '#166534', fontSize: 22 },
-  username: { marginLeft: 15, flex: 1, fontSize: 17, color: '#374151', fontWeight: '500' },
+  usernameContainer: {
+    marginLeft: 15,
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  username: { fontSize: 17, color: '#374151', fontWeight: '500', flexShrink: 1 },
+  youBadge: {
+    backgroundColor: '#bbf7d0',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  youBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#166534',
+    letterSpacing: 0.6,
+  },
   usernameTag: {
     fontSize: 13,
     color: '#9ca3af',
