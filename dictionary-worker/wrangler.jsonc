@@ -9,5 +9,8 @@
       "binding": "DICTIONARY_KV",
       "id": "51800f5f892d4554811174d776e476d4"
     }
-  ]
+  ],
+  "vars": {
+    "GITHUB_REPO": "superjeffc/Word-Frog"
+  }
 }

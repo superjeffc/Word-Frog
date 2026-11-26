@@ -22,6 +22,12 @@ import {
 } from 'react-native';
 
 import { SeoHead } from '@/components/seo-head';
+import { WordRequestModal } from '@/components/word-request-modal';
+import {
+  DICTIONARY_API_BASE_URL,
+  isRequestableWord,
+  type WordRequestResult,
+} from '@/constants/dictionary-api';
 import { ROUTE_SEO } from '@/constants/seo';
 import { CURRENT_VERSION } from '../../constants/version';
 import { KEYBOARD_ROWS } from '../../constants/keyboard';
@@ -100,6 +106,9 @@ export default function App() {
   const [alreadySolved, setAlreadySolved] = useState(false);
   const [showNameModal, setShowNameModal] = useState(false);
   const [tempName, setTempName] = useState("");
+  const [rejectedWord, setRejectedWord] = useState<string | null>(null);
+  const [requestedWords, setRequestedWords] = useState<string[]>([]);
+  const [showWordRequestModal, setShowWordRequestModal] = useState(false);
 
 
 
@@ -614,6 +623,7 @@ export default function App() {
       setHintCount(prev => prev + 1);
       setHintedLettersCount(prev => prev + 1);
       setUserInput('');
+      setRejectedWord(null);
       setMessage(`💡 Hint: The next letter is "${nextLetter}"`);
     };
 
@@ -690,6 +700,8 @@ export default function App() {
       return;
     }
 
+    setRejectedWord(null);
+
     if (usedWords.includes(guess)) {
       setMessage(`❌ You already used "${guess}"!`);
       setUserInput('');
@@ -705,7 +717,7 @@ export default function App() {
     setIsValidating(true);
     if (guess !== TARGET_WORD) {
       try {
-        const response = await fetch("https://word-frog-dictionary-api.superjeffc.workers.dev/validate", {
+        const response = await fetch(`${DICTIONARY_API_BASE_URL}/validate`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ word: guess })
@@ -718,6 +730,9 @@ export default function App() {
         const data = await response.json();
         if (!data.valid) {
           setMessage(`❌ "${guess}" isn't in our dictionary!`);
+          if (isRequestableWord(guess)) {
+            setRejectedWord(guess);
+          }
           setUserInput('');
           setIsValidating(false);
           return;
@@ -806,12 +821,28 @@ export default function App() {
     }
   };
 
+  const handleWordRequestCompleted = (
+    result: Extract<WordRequestResult, { status: 'submitted' | 'already_requested' | 'already_in_dictionary' }>
+  ) => {
+    setShowWordRequestModal(false);
+    setRequestedWords(prev => (prev.includes(result.word) ? prev : [...prev, result.word]));
+    setRejectedWord(null);
+    if (result.status === 'submitted') {
+      setMessage(`📩 Submitted "${result.word}" for dictionary review!`);
+    } else if (result.status === 'already_requested') {
+      setMessage(`ℹ️ "${result.word}" has already been requested for review.`);
+    } else {
+      setMessage(`✅ "${result.word}" is already in the dictionary!`);
+    }
+  };
+
   useEffect(() => {
     if (Platform.OS !== 'web') return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isGameOver) return;
-      if (document.activeElement?.tagName === 'INPUT') return;
+      if (isGameOver || showWordRequestModal || showNameModal || showRules) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
 
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -827,7 +858,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isGameOver, userInput, revealedPrefix, hintedLettersCount, TARGET_WORD]);
+  }, [isGameOver, showWordRequestModal, showNameModal, showRules, userInput, revealedPrefix, hintedLettersCount, TARGET_WORD]);
 
   const openDefinition = () => {
     const url = `https://www.google.com/search?q=define+${TARGET_WORD.toLowerCase()}`;
@@ -973,6 +1004,19 @@ export default function App() {
               <Text style={[styles.messageText, isGameOver && styles.winMessage]}>
                 {message}
               </Text>
+
+              {!isGameOver && rejectedWord && !requestedWords.includes(rejectedWord) && (
+                <TouchableOpacity
+                  style={styles.requestWordBtn}
+                  onPress={() => setShowWordRequestModal(true)}
+                  activeOpacity={0.7}
+                  testID="request-word-inline-btn"
+                >
+                  <Text style={styles.requestWordBtnText}>
+                    📝 Request &quot;{rejectedWord}&quot; for dictionary
+                  </Text>
+                </TouchableOpacity>
+              )}
 
               {isGameOver ? (
                 <View style={styles.winBox}>
@@ -1207,6 +1251,14 @@ export default function App() {
           </View>
         </View>
       </Modal>
+
+      <WordRequestModal
+        visible={showWordRequestModal}
+        word={rejectedWord ?? ''}
+        mode="daily"
+        onClose={() => setShowWordRequestModal(false)}
+        onCompleted={handleWordRequestCompleted}
+      />
     </View>
   );
 }
@@ -1240,6 +1292,21 @@ const styles = StyleSheet.create({
   },
   inputArea: { width: '100%', alignItems: 'center' },
   messageText: { marginBottom: 15, fontSize: 17, fontWeight: '600', color: '#444', textAlign: 'center', minHeight: 25 },
+  requestWordBtn: {
+    backgroundColor: '#e8f5e9',
+    borderColor: '#66bb6a',
+    borderWidth: 1.5,
+    borderRadius: 20,
+    paddingVertical: 7,
+    paddingHorizontal: 16,
+    marginTop: -6,
+    marginBottom: 14,
+  },
+  requestWordBtnText: {
+    color: '#2e7d32',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   winMessage: { color: '#2e7d32', fontSize: 22 },
   input: { width: '85%', height: 60, backgroundColor: '#fff', borderRadius: 15, paddingHorizontal: 20, fontSize: 22, borderWidth: 2, borderColor: '#81c784', marginBottom: 20, textAlign: 'center', fontWeight: 'bold' },
   button: { backgroundColor: '#2e7d32', paddingVertical: 15, paddingHorizontal: 40, borderRadius: 30, elevation: 4 },

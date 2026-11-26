@@ -1,4 +1,6 @@
-export interface Env {
+import { handleWordRequest, type WordRequestEnv } from "./word-request";
+
+export interface Env extends WordRequestEnv {
   DICTIONARY_KV: KVNamespace;
 }
 
@@ -71,6 +73,10 @@ export default {
           headers: { ...corsHeaders, "Content-Type": "application/json" }
         });
       }
+    }
+
+    if (url.pathname === "/request-word" && request.method === "POST") {
+      return handleWordRequest(request, env, corsHeaders, isOriginAllowed);
     }
 
     if (url.pathname === "/random" && request.method === "GET") {

@@ -22,6 +22,7 @@ A daily word-guessing puzzle game built with React Native (Expo), TypeScript, an
 - **Global Leaderboards**: Real-time daily top 10 rankings and all-time completion statistics powered by Cloudflare D1 SQL.
 - **Unique Handle Tags**: Discord-style player identifiers (`Username#TAG`) generated dynamically to prevent handle spoofing while keeping display names clean.
 - **Dictionary Definition Integration**: In-app link to word definitions for vocabulary building.
+- **Missing Word Requests**: Players can submit rejected words (with an optional note) directly from Daily or Practice mode. Validated, deduplicated, rate-limited requests automatically open GitHub issues (`dictionary-request`), and adding the `approved` label runs a GitHub Action that adds the word to Cloudflare `DICTIONARY_KV` and closes the issue.
 - **Shareable Score Cards**: Copy and share formatted result summaries to social platforms.
 - **Web SEO and PWA Support**: Full Open Graph meta tags, Twitter card support, and JSON-LD `SoftwareApplication` structured data injection.
 
@@ -194,6 +195,15 @@ Word-Frog/
   ```bash
   npm run deploy:dictionary
   ```
+- **Configure Missing Word Request Workflow Secrets**:
+  1. In `dictionary-worker`, set a fine-grained GitHub PAT (scoped to `Issues: Read and write` on `superjeffc/Word-Frog`):
+     ```bash
+     cd dictionary-worker && npx wrangler secret put GITHUB_TOKEN
+     ```
+  2. In GitHub repository **Settings → Secrets and variables → Actions**, add:
+     - `CLOUDFLARE_ACCOUNT_ID`: Your Cloudflare Account ID.
+     - `CLOUDFLARE_API_TOKEN`: A Cloudflare API token with **Workers KV Storage: Edit** permission.
+  3. Create the `dictionary-request` and `approved` labels on the repository (GitHub also auto-creates `dictionary-request` on the first issue). Adding `approved` to an open `dictionary-request` issue triggers `.github/workflows/approve-dictionary-word.yml` to add the word to `DICTIONARY_KV` and close the issue.
 - **Build Production Android Binary (EAS)**:
   ```bash
   npm run ship-android
