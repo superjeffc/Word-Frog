@@ -1,13 +1,13 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as Crypto from 'expo-crypto';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Animated,
+  AppState,
   Image,
   Linking,
   Modal,
@@ -30,15 +30,27 @@ import {
   isRequestableWord,
   type WordRequestResult,
 } from '@/constants/dictionary-api';
+import {
+  clearActivePlayerName,
+  generateAlphanumericSuffix,
+  getActivePlayerName,
+  getCleanName,
+  hasIdentitySolvedDate,
+  isSamePlayerIdentity,
+  markIdentitySolvedDate,
+  resolvePlayerName,
+  saveActivePlayerName,
+} from '@/constants/player-identity';
 import { ROUTE_SEO } from '@/constants/seo';
 import { CURRENT_VERSION } from '../../constants/version';
 import { KEYBOARD_ROWS } from '../../constants/keyboard';
 
 const HOME_SEO = <SeoHead {...ROUTE_SEO.home} />;
 
-const getWordOfTheDay = async () => {
+export const getLocalDateString = () => new Date().toLocaleDateString('en-CA');
+
+export const getWordOfTheDay = async (localDate: string = getLocalDateString()) => {
   // Get the user's local date in YYYY-MM-DD format (e.g., "2026-01-17")
-  const localDate = new Date().toLocaleDateString('en-CA');
   const API_URL = 'https://wordfrogwordoftheday.superjeffc.com'
   const endpoint = `/getword?date=${localDate}`
 
@@ -55,30 +67,6 @@ const getWordOfTheDay = async () => {
   } catch (error) {
     console.error("Error fetching word of the day:", error);
   }
-};
-
-const generateAlphanumericSuffix = () => {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  let result = '';
-  for (let i = 0; i < 6; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return result;
-};
-
-const isValidSuffix = (suffix: string) => {
-  return /^[A-Z0-9]{6}$/.test(suffix.trim().toUpperCase());
-};
-
-const getCleanName = (rawName: string): string => {
-  if (!rawName) return '';
-  let name = rawName.trim();
-  if (name.includes('#')) {
-    name = name.split('#')[0].trim();
-  } else if (name.length > 6 && /^[A-Z0-9]{6}$/.test(name.slice(-6))) {
-    name = name.slice(0, -6).trim();
-  }
-  return name;
 };
 
 export default function App() {
@@ -113,7 +101,26 @@ export default function App() {
   const [requestedWords, setRequestedWords] = useState<string[]>([]);
   const [showWordRequestModal, setShowWordRequestModal] = useState(false);
 
+  // Setup the frog animation values (start at 0, the first letter)
+  const [frogX] = useState(() => new Animated.Value(0));
+  const [frogY] = useState(() => new Animated.Value(0));
 
+  const isMountedRef = useRef(true);
+  const hasInitializedRef = useRef(false);
+  const loadedDateRef = useRef<string | null>(null);
+  const inFlightDateRef = useRef<string | null>(null);
+  const loadRequestIdRef = useRef(0);
+  const solvedCheckIdRef = useRef(0);
+  const showRulesRef = useRef(false);
+  const savedNameRef = useRef("");
+
+  useEffect(() => {
+    showRulesRef.current = showRules;
+  }, [showRules]);
+
+  useEffect(() => {
+    savedNameRef.current = savedName;
+  }, [savedName]);
 
   // Calculate how much space is available for the whole row
   const AVAILABLE_WIDTH = width - 40; // Total screen width minus side padding
@@ -132,96 +139,192 @@ export default function App() {
     }
   };
 
-  // Check if today's puzzle is already solved
-  const checkIfAlreadySolved = async (nameToCheck: string) => {
+  // Check if the puzzle for targetDate is already solved by this exact player identity
+  const checkIfAlreadySolved = useCallback(async (nameToCheck: string, targetDate?: string) => {
+    const checkId = ++solvedCheckIdRef.current;
+    const dateToCheck = targetDate || loadedDateRef.current || getLocalDateString();
+
     if (!nameToCheck || !nameToCheck.trim()) {
       setAlreadySolved(false);
       return;
     }
 
-    // 1. Check local storage first
+    // 1. Check local per-identity solved status first
     try {
-      const localDate = new Date().toLocaleDateString('en-CA');
-      const solvedDate = await AsyncStorage.getItem('last_solved_date');
-      if (solvedDate === localDate) {
+      const solvedLocally = await hasIdentitySolvedDate(nameToCheck, dateToCheck);
+      if (!isMountedRef.current || solvedCheckIdRef.current !== checkId) return;
+      if (solvedLocally) {
         setAlreadySolved(true);
         return;
       }
+      setAlreadySolved(false);
     } catch (e) {
       console.error("Error checking local solved status:", e);
     }
 
-    // 2. Non-blocking background verification against server if not solved locally
+    // 2. Non-blocking background verification against server using exact identity (name + tag)
     (async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
       try {
-        const localDate = new Date().toLocaleDateString('en-CA');
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3000);
-
-        const response = await fetch(`https://wordfrogleaderboard.superjeffc.com/leaderboard?date=${localDate}&v=2`, {
+        const response = await fetch(`https://wordfrogleaderboard.superjeffc.com/leaderboard?date=${dateToCheck}&v=2`, {
           signal: controller.signal
         });
-        clearTimeout(timeoutId);
 
         if (!response.ok) return;
         const json = await response.json();
         const players = json.players || (Array.isArray(json) ? json : []);
-        const cleanCheck = getCleanName(nameToCheck).toLowerCase();
 
         const found = players.some((player: any) => {
           if (!player.username) return false;
-          const pClean = getCleanName(player.username).toLowerCase();
-          return pClean === cleanCheck;
+          return isSamePlayerIdentity(player.username, nameToCheck);
         });
 
-        if (found) {
-          await AsyncStorage.setItem('last_solved_date', localDate);
-          setAlreadySolved(true);
-        }
-      } catch (error) {
-        // Silently ignore background fetch errors
-      }
-    })();
-  };
-
-  // Single mount effect: Loads puzzle word, user info, and solved status before setting appIsReady
-  useEffect(() => {
-    let isMounted = true;
-
-    async function initializeApp() {
-      try {
-        // 1. Fetch word of the day
-        const word = await getWordOfTheDay();
-        if (isMounted && word) {
-          setTargetWord(word);
-          setRevealedPrefix(word[0]);
-          setMessage(`${word.length} letters. Starts with "${word[0]}"`);
-          setMessageTone("neutral");
-        }
-
-        // 2. Check saved user name & solved status
-        const saved = await AsyncStorage.getItem('last_frog_name');
-        if (isMounted) {
-          if (saved) {
-            setSavedName(saved);
-            setLeaderboardName(getCleanName(saved));
-            const now = new Date();
-            setStartTime(now);
-            setCurrentTime(now);
-            await checkIfAlreadySolved(saved);
-          } else {
-            setShowRules(true);
-            await checkIfAlreadySolved("");
+        if (
+          found &&
+          isMountedRef.current &&
+          solvedCheckIdRef.current === checkId &&
+          (!loadedDateRef.current || loadedDateRef.current === dateToCheck)
+        ) {
+          await markIdentitySolvedDate(nameToCheck, dateToCheck);
+          if (
+            isMountedRef.current &&
+            solvedCheckIdRef.current === checkId &&
+            (!loadedDateRef.current || loadedDateRef.current === dateToCheck)
+          ) {
+            setAlreadySolved(true);
           }
         }
-      } catch (err) {
-        console.error("Initialization error:", err);
+      } catch {
+        // Silently ignore background fetch errors
       } finally {
-        if (isMounted) {
-          setAppIsReady(true);
+        clearTimeout(timeoutId);
+      }
+    })();
+  }, []);
+
+  const loadDailyPuzzle = useCallback(async (targetDate: string, { isInitial }: { isInitial: boolean }) => {
+    const requestId = ++loadRequestIdRef.current;
+    inFlightDateRef.current = targetDate;
+
+    try {
+      // 1. Fetch word of the day and saved user state before updating UI
+      const [word, saved] = await Promise.all([
+        getWordOfTheDay(targetDate),
+        getActivePlayerName(),
+      ]);
+      if (!isMountedRef.current || loadRequestIdRef.current !== requestId) return;
+
+      if (!word && !isInitial) {
+        // Keep current puzzle state on rollover network failure so the next focus/resume can retry
+        return;
+      }
+
+      const solvedLocally = saved ? await hasIdentitySolvedDate(saved, targetDate) : false;
+      if (!isMountedRef.current || loadRequestIdRef.current !== requestId) return;
+
+      // 2. Apply puzzle & user state atomically
+      if (word) {
+        loadedDateRef.current = targetDate;
+
+        frogX.stopAnimation();
+        frogY.stopAnimation();
+        frogX.setValue(0);
+        frogY.setValue(0);
+
+        setTargetWord(word);
+        setRevealedPrefix(word[0]);
+        setUserInput('');
+        setUsedWords([]);
+        setTurnCount(0);
+        setEndTime(null);
+        setIsGameOver(false);
+        setIsValidating(false);
+        setIsSubmitting(false);
+        setHasSubmitted(false);
+        setSubmissionId(null);
+        setHintCount(0);
+        setHintedLettersCount(0);
+        setRejectedWord(null);
+        setRequestedWords([]);
+        setShowWordRequestModal(false);
+        setMessage(`${word.length} letters. Starts with "${word[0]}"`);
+        setMessageTone("neutral");
+      }
+
+      const now = new Date();
+      if (saved) {
+        savedNameRef.current = saved;
+        setSavedName(saved);
+        setLeaderboardName(getCleanName(saved));
+        setStartTime(now);
+        setCurrentTime(now);
+        setAlreadySolved(solvedLocally);
+        await checkIfAlreadySolved(saved, targetDate);
+      } else {
+        savedNameRef.current = '';
+        setSavedName('');
+        setLeaderboardName('');
+        setAlreadySolved(false);
+        if (isInitial) {
+          setShowRules(true);
+          setStartTime(null);
+        } else if (!showRulesRef.current) {
+          setStartTime(now);
+          setCurrentTime(now);
+        } else {
+          setStartTime(null);
         }
+        await checkIfAlreadySolved('', targetDate);
+      }
+    } catch (err) {
+      console.error("Initialization error:", err);
+    } finally {
+      if (inFlightDateRef.current === targetDate && loadRequestIdRef.current === requestId) {
+        inFlightDateRef.current = null;
+      }
+      if (isMountedRef.current && loadRequestIdRef.current === requestId) {
+        setAppIsReady(true);
       }
     }
+  }, [checkIfAlreadySolved, frogX, frogY]);
+
+  const syncStoredPlayerName = useCallback(async () => {
+    const activeDate = loadedDateRef.current;
+    if (!activeDate) return;
+
+    try {
+      const stored = await getActivePlayerName();
+      if (!isMountedRef.current || loadedDateRef.current !== activeDate) return;
+
+      if (stored !== savedNameRef.current) {
+        savedNameRef.current = stored;
+        setSavedName(stored);
+        setLeaderboardName(stored ? getCleanName(stored) : '');
+        await checkIfAlreadySolved(stored, activeDate);
+      }
+    } catch (e) {
+      console.error("Error syncing stored name:", e);
+    }
+  }, [checkIfAlreadySolved]);
+
+  const checkAndRefreshForNewDay = useCallback(() => {
+    const today = getLocalDateString();
+    if (loadedDateRef.current === today) {
+      syncStoredPlayerName();
+      return;
+    }
+    if (inFlightDateRef.current === today) {
+      return;
+    }
+    const isInitial = !hasInitializedRef.current;
+    hasInitializedRef.current = true;
+    loadDailyPuzzle(today, { isInitial });
+  }, [loadDailyPuzzle, syncStoredPlayerName]);
+
+  // Initial mount effect: Tracks mount lifecycle and checks for app updates once
+  useEffect(() => {
+    isMountedRef.current = true;
 
     async function versionCheck() {
       const VERSION_CHECK_URL = 'https://wordfrog.superjeffc.com/version.json';
@@ -237,7 +340,7 @@ export default function App() {
 
         const data = await response.json();
 
-        if (data.version > CURRENT_VERSION) {
+        if (isMountedRef.current && data.version > CURRENT_VERSION) {
           notify("Update Available!", "Please download the latest version before continuing.");
         }
       } catch (error) {
@@ -246,17 +349,62 @@ export default function App() {
     }
 
     versionCheck();
-    initializeApp();
 
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
+      inFlightDateRef.current = null;
+      if (!loadedDateRef.current) {
+        hasInitializedRef.current = false;
+      }
     };
   }, []);
 
+  // Load today's puzzle on first focus and refresh when returning across a daily reset
+  useFocusEffect(
+    useCallback(() => {
+      checkAndRefreshForNewDay();
+
+      if (Platform.OS === 'web') {
+        const handleVisibilityOrFocus = () => {
+          if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+            checkAndRefreshForNewDay();
+          }
+        };
+
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+        }
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('focus', handleVisibilityOrFocus);
+        }
+
+        return () => {
+          if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+          }
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('focus', handleVisibilityOrFocus);
+          }
+        };
+      }
+
+      const subscription = AppState.addEventListener('change', (nextAppState) => {
+        if (nextAppState === 'active') {
+          checkAndRefreshForNewDay();
+        }
+      });
+
+      return () => {
+        subscription.remove();
+      };
+    }, [checkAndRefreshForNewDay])
+  );
+
   const handleNotYou = async () => {
     const proceed = async () => {
-      await AsyncStorage.removeItem('last_frog_name');
-      await AsyncStorage.removeItem('last_solved_date');
+      solvedCheckIdRef.current += 1;
+      await clearActivePlayerName();
+      savedNameRef.current = "";
       setSavedName("");
       setLeaderboardName("");
       setAlreadySolved(false);
@@ -285,58 +433,18 @@ export default function App() {
   };
 
   const saveName = async () => {
-    const trimmed = tempName.trim();
-    if (!trimmed) {
+    const resolved = await resolvePlayerName(tempName);
+    if (!resolved) {
       notify("Wait!", "Please enter a valid name.");
       return;
     }
 
-    let baseName = trimmed;
-    let suffix = '';
-
-    if (trimmed.includes('#')) {
-      const parts = trimmed.split('#');
-      baseName = parts[0].trim();
-      suffix = parts[1].trim();
-    } else {
-      baseName = getCleanName(trimmed);
-    }
-
-    if (!baseName) {
-      notify("Wait!", "Please enter a valid name.");
-      return;
-    }
-
-    if (baseName.length > 12) {
-      baseName = baseName.slice(0, 12);
-    }
-
-    const previousSaved = await AsyncStorage.getItem('last_frog_name') || '';
-    let previousBase = '';
-    let previousSuffix = '';
-    if (previousSaved.includes('#')) {
-      const parts = previousSaved.split('#');
-      previousBase = parts[0].trim();
-      previousSuffix = parts[1].trim();
-    }
-
-    if (!suffix || !isValidSuffix(suffix)) {
-      if (baseName.toLowerCase() === previousBase.toLowerCase() && previousSuffix && isValidSuffix(previousSuffix)) {
-        suffix = previousSuffix.toUpperCase();
-      } else {
-        suffix = generateAlphanumericSuffix();
-      }
-    } else {
-      suffix = suffix.toUpperCase();
-    }
-
-    const finalName = `${baseName}#${suffix}`;
-
-    await AsyncStorage.setItem('last_frog_name', finalName);
-    setSavedName(finalName);
-    setLeaderboardName(baseName);
+    await saveActivePlayerName(resolved.finalName);
+    savedNameRef.current = resolved.finalName;
+    setSavedName(resolved.finalName);
+    setLeaderboardName(resolved.baseName);
     setShowNameModal(false);
-    await checkIfAlreadySolved(finalName);
+    await checkIfAlreadySolved(resolved.finalName, loadedDateRef.current || getLocalDateString());
   };
 
   // Start ticking clock once game has begun and is not over or solved
@@ -353,11 +461,6 @@ export default function App() {
       if (interval) clearInterval(interval);
     };
   }, [startTime, isGameOver, alreadySolved]);
-
-  // 1. Setup the Animation Value
-  // We start at 0 (the first letter)
-  const [frogX] = useState(() => new Animated.Value(0));
-  const [frogY] = useState(() => new Animated.Value(0));
 
   const jumpFrog = () => {
     // Reset Y to 0 just in case
@@ -418,10 +521,10 @@ export default function App() {
     setCurrentTime(now);    // Sync the current tick immediately
   };
 
-  const autoSubmitWithSavedName = async (name: string, finalScore: string | number, id: string) => {
+  const autoSubmitWithSavedName = async (name: string, finalScore: string | number, id: string, submitDate?: string) => {
+    const localDate = submitDate || loadedDateRef.current || getLocalDateString();
     setIsSubmitting(true);
     try {
-      const localDate = new Date().toLocaleDateString('en-CA');
       let currentName = name;
       if (!currentName.includes('#')) {
         currentName = `${getCleanName(name)}#${generateAlphanumericSuffix()}`;
@@ -461,16 +564,23 @@ export default function App() {
         result = await response.json();
       }
 
+      if (!isMountedRef.current || (loadedDateRef.current && loadedDateRef.current !== localDate)) {
+        return;
+      }
+
       if (response.status === 409 || (response.status === 400 && result.error === "Submission failed")) {
         notify("Name Taken", "Your saved name was already used today! Please enter a new one.");
         setHasSubmitted(false);
+        savedNameRef.current = '';
         setSavedName('');
         setLeaderboardName('');
-        await AsyncStorage.removeItem('last_frog_name');
+        await clearActivePlayerName();
       } else if (response.ok) {
         setHasSubmitted(true);
+        await markIdentitySolvedDate(currentName, localDate);
         if (currentName !== name) {
-          await AsyncStorage.setItem('last_frog_name', currentName);
+          await saveActivePlayerName(currentName);
+          savedNameRef.current = currentName;
           setSavedName(currentName);
           setLeaderboardName(getCleanName(currentName));
         }
@@ -478,63 +588,29 @@ export default function App() {
         throw new Error(result.error || "Submission failed");
       }
     } catch (error) {
-      notify("Error", "Could not auto-submit your score to the leaderboard.");
+      if (isMountedRef.current && (!loadedDateRef.current || loadedDateRef.current === localDate)) {
+        notify("Error", "Could not auto-submit your score to the leaderboard.");
+      }
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current && (!loadedDateRef.current || loadedDateRef.current === localDate)) {
+        setIsSubmitting(false);
+      }
     }
   };
 
   const submitToLeaderboard = async () => {
-    const trimmed = leaderboardName.trim();
-    if (!trimmed) {
+    const resolved = await resolvePlayerName(leaderboardName);
+    if (!resolved) {
       notify("Wait!", "Please enter a name for the board.");
       return;
     }
 
-    let baseName = trimmed;
-    let suffix = '';
-
-    if (trimmed.includes('#')) {
-      const parts = trimmed.split('#');
-      baseName = parts[0].trim();
-      suffix = parts[1].trim();
-    } else {
-      baseName = getCleanName(trimmed);
-    }
-
-    if (!baseName) {
-      notify("Wait!", "Please enter a name for the board.");
-      return;
-    }
-
-    if (baseName.length > 12) {
-      baseName = baseName.slice(0, 12);
-    }
-
-    const previousSaved = await AsyncStorage.getItem('last_frog_name') || '';
-    let previousBase = '';
-    let previousSuffix = '';
-    if (previousSaved.includes('#')) {
-      const parts = previousSaved.split('#');
-      previousBase = parts[0].trim();
-      previousSuffix = parts[1].trim();
-    }
-
-    if (!suffix || !isValidSuffix(suffix)) {
-      if (baseName.toLowerCase() === previousBase.toLowerCase() && previousSuffix && isValidSuffix(previousSuffix)) {
-        suffix = previousSuffix.toUpperCase();
-      } else {
-        suffix = generateAlphanumericSuffix();
-      }
-    } else {
-      suffix = suffix.toUpperCase();
-    }
-
-    let finalName = `${baseName}#${suffix}`;
+    const { baseName } = resolved;
+    let { suffix, finalName } = resolved;
+    const localDate = loadedDateRef.current || getLocalDateString();
 
     setIsSubmitting(true);
     try {
-      const localDate = new Date().toLocaleDateString('en-CA');
       const finalScore = calculateScore();
 
       let attempts = 0;
@@ -569,21 +645,31 @@ export default function App() {
         result = await response.json();
       }
 
+      if (!isMountedRef.current || (loadedDateRef.current && loadedDateRef.current !== localDate)) {
+        return;
+      }
+
       if (response.status === 409 || (response.status === 400 && result.error === "Submission failed")) {
         notify("Name Taken", "Someone already used that name today! Try another.");
       } else if (response.ok) {
         setHasSubmitted(true);
-        // Save name for next time
-        await AsyncStorage.setItem('last_frog_name', finalName);
+        // Save name and solved status for this exact identity
+        await saveActivePlayerName(finalName);
+        await markIdentitySolvedDate(finalName, localDate);
+        savedNameRef.current = finalName;
         setSavedName(finalName);
         setLeaderboardName(baseName);
       } else {
         throw new Error(result.error || "Submission failed");
       }
     } catch (error) {
-      notify("Error", "Could not connect to the leaderboard.");
+      if (isMountedRef.current && (!loadedDateRef.current || loadedDateRef.current === localDate)) {
+        notify("Error", "Could not connect to the leaderboard.");
+      }
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current && (!loadedDateRef.current || loadedDateRef.current === localDate)) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -652,7 +738,7 @@ export default function App() {
   };
 
   const getStatsString = () => {
-    let today = new Date().toLocaleDateString('en-CA');
+    const today = loadedDateRef.current || getLocalDateString();
     const hintsUsedStr = hintCount > 0 ? `Hints used: ${hintCount}\n` : '';
 
     return (
@@ -678,9 +764,9 @@ export default function App() {
     }
   };
 
-  const autoSubmitScore = async (finalScore: string | number, id: string) => {
+  const autoSubmitScore = async (finalScore: string | number, id: string, submitDate?: string) => {
     try {
-      const localDate = new Date().toLocaleDateString('en-CA');
+      const localDate = submitDate || loadedDateRef.current || getLocalDateString();
       await fetch("https://wordfrogleaderboard.superjeffc.com/submit", {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -698,6 +784,7 @@ export default function App() {
 
   async function handleSubmit() {
     if (isGameOver || isValidating) return;
+    const submitPuzzleDate = loadedDateRef.current || getLocalDateString();
     const effectiveInput = userInput.startsWith(confirmedPrefix) ? userInput : (confirmedPrefix + userInput);
     const guess = effectiveInput.trim().toUpperCase();
 
@@ -735,6 +822,9 @@ export default function App() {
         }
         
         const data = await response.json();
+        if (!isMountedRef.current || (loadedDateRef.current && loadedDateRef.current !== submitPuzzleDate)) {
+          return;
+        }
         if (!data.valid) {
           setMessage(`"${guess}" isn't in our dictionary.`);
           setMessageTone("error");
@@ -746,6 +836,9 @@ export default function App() {
           return;
         }
       } catch (error) {
+        if (!isMountedRef.current || (loadedDateRef.current && loadedDateRef.current !== submitPuzzleDate)) {
+          return;
+        }
         console.error("Failed to validate word:", error);
         setMessage("Connection error. Could not verify word.");
         setMessageTone("warning");
@@ -768,21 +861,23 @@ export default function App() {
       setIsGameOver(true);
       setHintedLettersCount(0);
 
-      // Save solve date to local storage immediately
-      const localDate = new Date().toLocaleDateString('en-CA');
-      try {
-        await AsyncStorage.setItem('last_solved_date', localDate);
-      } catch (err) {
-        console.error("Error saving solved date:", err);
+      // Save solve date for this exact identity immediately
+      const localDate = submitPuzzleDate;
+      if (savedName) {
+        try {
+          await markIdentitySolvedDate(savedName, localDate);
+        } catch (err) {
+          console.error("Error saving solved date:", err);
+        }
       }
 
       // Calculate score immediately to send it
       const nowScore = calculateScore(turnCount + 1, hintCount, now);
       
       if (savedName) {
-        autoSubmitWithSavedName(savedName, nowScore, newId);
+        autoSubmitWithSavedName(savedName, nowScore, newId, localDate);
       } else {
-        autoSubmitScore(nowScore, newId);
+        autoSubmitScore(nowScore, newId, localDate);
       }
 
       setMessage("BULLSEYE!\n\nCome back tomorrow for another word!");

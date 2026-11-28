@@ -1,7 +1,11 @@
 import { SeoHead } from '@/components/seo-head';
 import { AppIcon } from '@/components/ui/app-icon';
+import {
+  getActivePlayerName,
+  getCleanName,
+  isSamePlayerIdentity,
+} from '@/constants/player-identity';
 import { ROUTE_SEO } from '@/constants/seo';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -70,32 +74,10 @@ const LeaderboardScreen = () => {
     };
   }, []);
 
-  const getCleanName = (rawName: string): string => {
-    if (!rawName) return '';
-    let name = rawName.trim();
-    if (name.includes('#')) {
-      name = name.split('#')[0].trim();
-    } else if (name.length > 6 && /^[A-Z0-9]{6}$/.test(name.slice(-6))) {
-      name = name.slice(0, -6).trim();
-    }
-    return name;
-  };
-
-  const getItemTag = (rawName: string): string => {
-    if (!rawName) return '';
-    if (rawName.includes('#')) {
-      return rawName.split('#')[1].trim();
-    }
-    if (rawName.length > 6 && /^[A-Z0-9]{6}$/.test(rawName.slice(-6))) {
-      return rawName.slice(-6).trim();
-    }
-    return '';
-  };
-
   const loadStoredName = async () => {
     try {
-      const name = await AsyncStorage.getItem('last_frog_name');
-      if (name) setSavedName(name);
+      const name = await getActivePlayerName();
+      setSavedName(name);
     } catch (e) {
       console.error("Failed to load name", e);
     }
@@ -119,20 +101,7 @@ const LeaderboardScreen = () => {
 
   const renderItem = ({ item, index }: { item: any; index: number }) => {
     const displayName = formatDisplayName(item.username);
-    const myCleanName = formatDisplayName(savedName);
-
-    const itemTag = getItemTag(item.username || '');
-    const savedTag = getItemTag(savedName || '');
-
-    let isMe = false;
-    if (savedName) {
-      if (itemTag && savedTag) {
-        isMe = itemTag.toUpperCase() === savedTag.toUpperCase();
-      } else {
-        isMe = Boolean(item.username && item.username.toUpperCase() === savedName.toUpperCase()) ||
-          (displayName.toLowerCase() === myCleanName.toLowerCase() && displayName.length > 0 && !itemTag && !savedTag);
-      }
-    }
+    const isMe = Boolean(savedName && isSamePlayerIdentity(item.username || '', savedName));
 
     const displayScore = (item.score !== undefined && item.score !== null)
       ? item.score.toFixed(4)

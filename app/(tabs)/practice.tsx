@@ -1,7 +1,7 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
+import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -27,6 +27,13 @@ import {
   isRequestableWord,
   type WordRequestResult,
 } from '@/constants/dictionary-api';
+import {
+  clearActivePlayerName,
+  getActivePlayerName,
+  getCleanName,
+  resolvePlayerName,
+  saveActivePlayerName,
+} from '@/constants/player-identity';
 import { ROUTE_SEO } from '@/constants/seo';
 import { KEYBOARD_ROWS } from '../../constants/keyboard';
 
@@ -47,30 +54,6 @@ export const getRandomWord = async () => {
     const fallbacks = ["FROG", "LEAP", "POND", "TOAD", "WATER", "GREEN", "JUMP", "CROAK"];
     return fallbacks[Math.floor(Math.random() * fallbacks.length)];
   }
-};
-
-const generateAlphanumericSuffix = () => {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  let result = '';
-  for (let i = 0; i < 6; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return result;
-};
-
-const isValidSuffix = (suffix: string) => {
-  return /^[A-Z0-9]{6}$/.test(suffix.trim().toUpperCase());
-};
-
-const getCleanName = (rawName: string): string => {
-  if (!rawName) return '';
-  let name = rawName.trim();
-  if (name.includes('#')) {
-    name = name.split('#')[0].trim();
-  } else if (name.length > 6 && /^[A-Z0-9]{6}$/.test(name.slice(-6))) {
-    name = name.slice(0, -6).trim();
-  }
-  return name;
 };
 
 export default function PracticeScreen() {
@@ -112,7 +95,7 @@ export default function PracticeScreen() {
         
         // If the user already has a saved name, they won't see the rules modal.
         // Start the game timer immediately once the word is ready.
-        const saved = await AsyncStorage.getItem('last_frog_name');
+        const saved = await getActivePlayerName();
         if (saved) {
           const now = new Date();
           setStartTime(now);
@@ -158,7 +141,7 @@ export default function PracticeScreen() {
 
   const handleNotYou = async () => {
     const proceed = async () => {
-      await AsyncStorage.removeItem('last_frog_name');
+      await clearActivePlayerName();
       setSavedName("");
     };
 
@@ -185,62 +168,21 @@ export default function PracticeScreen() {
   };
 
   const saveName = async () => {
-    const trimmed = tempName.trim();
-    if (!trimmed) {
+    const resolved = await resolvePlayerName(tempName);
+    if (!resolved) {
       notify("Wait!", "Please enter a valid name.");
       return;
     }
 
-    let baseName = trimmed;
-    let suffix = '';
-
-    if (trimmed.includes('#')) {
-      const parts = trimmed.split('#');
-      baseName = parts[0].trim();
-      suffix = parts[1].trim();
-    } else {
-      baseName = getCleanName(trimmed);
-    }
-
-    if (!baseName) {
-      notify("Wait!", "Please enter a valid name.");
-      return;
-    }
-
-    if (baseName.length > 12) {
-      baseName = baseName.slice(0, 12);
-    }
-
-    const previousSaved = await AsyncStorage.getItem('last_frog_name') || '';
-    let previousBase = '';
-    let previousSuffix = '';
-    if (previousSaved.includes('#')) {
-      const parts = previousSaved.split('#');
-      previousBase = parts[0].trim();
-      previousSuffix = parts[1].trim();
-    }
-
-    if (!suffix || !isValidSuffix(suffix)) {
-      if (baseName.toLowerCase() === previousBase.toLowerCase() && previousSuffix && isValidSuffix(previousSuffix)) {
-        suffix = previousSuffix.toUpperCase();
-      } else {
-        suffix = generateAlphanumericSuffix();
-      }
-    } else {
-      suffix = suffix.toUpperCase();
-    }
-
-    const finalName = `${baseName}#${suffix}`;
-
-    await AsyncStorage.setItem('last_frog_name', finalName);
-    setSavedName(finalName);
+    await saveActivePlayerName(resolved.finalName);
+    setSavedName(resolved.finalName);
     setShowNameModal(false);
   };
 
   // Load saved name on mount
   useEffect(() => {
     const initNameAndRules = async () => {
-      const saved = await AsyncStorage.getItem('last_frog_name');
+      const saved = await getActivePlayerName();
       if (saved) {
         setSavedName(saved);
       } else {
@@ -249,6 +191,21 @@ export default function PracticeScreen() {
     };
     initNameAndRules();
   }, []);
+
+  // Keep displayed player name in sync if changed or cleared on another tab
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      getActivePlayerName().then((saved) => {
+        if (active) {
+          setSavedName(saved);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
 
   const [frogX] = useState(() => new Animated.Value(0));
   const [frogY] = useState(() => new Animated.Value(0));

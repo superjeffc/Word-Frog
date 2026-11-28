@@ -1,0 +1,553 @@
+import React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Alert, AppState, Platform, type AppStateStatus } from 'react-native';
+
+import { hasIdentitySolvedDate, LAST_FROG_NAME_KEY } from '@/constants/player-identity';
+import App from '../index';
+
+let mockFocusEffectCallback: (() => void | (() => void)) | null = null;
+let mockFocusEffectCleanup: (() => void) | null = null;
+let mockIsTabFocused = true;
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+
+jest.mock('expo-router', () => ({
+  router: { navigate: jest.fn() },
+  useFocusEffect: (cb: () => void | (() => void)) => {
+    const ReactModule = jest.requireActual<typeof import('react')>('react');
+    ReactModule.useEffect(() => {
+      mockFocusEffectCallback = cb;
+      if (mockIsTabFocused) {
+        const cleanup = cb();
+        mockFocusEffectCleanup = typeof cleanup === 'function' ? cleanup : null;
+      }
+      return () => {
+        if (mockFocusEffectCleanup) {
+          mockFocusEffectCleanup();
+          mockFocusEffectCleanup = null;
+        }
+        mockFocusEffectCallback = null;
+      };
+    }, [cb]);
+  },
+}));
+
+jest.mock('expo-crypto', () => ({
+  randomUUID: jest.fn(() => '11111111-1111-1111-1111-111111111111'),
+}));
+
+jest.mock('expo-clipboard', () => ({
+  setStringAsync: jest.fn(),
+}));
+
+jest.mock('@/components/seo-head', () => ({
+  SeoHead: () => null,
+}));
+
+jest.mock('@/components/ui/app-icon', () => ({
+  AppIcon: () => null,
+}));
+
+jest.mock('@/components/word-request-modal', () => ({
+  WordRequestModal: () => null,
+}));
+
+describe('Daily Puzzle Screen (index) daily reset refresh', () => {
+  let originalFetch: typeof global.fetch;
+  let currentDate = '2026-11-28';
+  let appStateListeners: ((state: AppStateStatus) => void)[];
+
+  const blurTab = async () => {
+    await act(async () => {
+      mockIsTabFocused = false;
+      if (mockFocusEffectCleanup) {
+        mockFocusEffectCleanup();
+        mockFocusEffectCleanup = null;
+      }
+    });
+  };
+
+  const focusTab = async () => {
+    await act(async () => {
+      mockIsTabFocused = true;
+      if (mockFocusEffectCallback) {
+        const cleanup = mockFocusEffectCallback();
+        mockFocusEffectCleanup = typeof cleanup === 'function' ? cleanup : null;
+      }
+    });
+  };
+
+  const emitAppState = async (nextState: AppStateStatus) => {
+    await act(async () => {
+      for (const listener of [...appStateListeners]) {
+        listener(nextState);
+      }
+    });
+  };
+
+  const createMockFetch = (options: {
+    wordsByDate: Record<string, string | Error>;
+    validWords?: string[];
+    leaderboardByDate?: Record<string, { username: string; score: number }[]>;
+    onSubmit?: (body: any) => void;
+  }) => {
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (url.includes('/version.json')) {
+        return {
+          ok: true,
+          json: async () => ({ version: '0.0.0' }),
+        };
+      }
+
+      if (url.includes('/getword?date=')) {
+        const date = new URL(url).searchParams.get('date') ?? '';
+        const wordOrError = options.wordsByDate[date];
+        if (wordOrError instanceof Error) {
+          throw wordOrError;
+        }
+        if (!wordOrError) {
+          return { ok: false, status: 500, json: async () => ({}) };
+        }
+        return {
+          ok: true,
+          json: async () => ({ word: wordOrError }),
+        };
+      }
+
+      if (url.includes('/leaderboard?date=')) {
+        const date = new URL(url).searchParams.get('date') ?? '';
+        return {
+          ok: true,
+          json: async () => ({ players: options.leaderboardByDate?.[date] ?? [] }),
+        };
+      }
+
+      if (url.includes('/validate')) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        const valid = options.validWords?.includes(body.word) ?? true;
+        return {
+          ok: true,
+          json: async () => ({ valid }),
+        };
+      }
+
+      if (url.includes('/submit')) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        options.onSubmit?.(body);
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({ success: true }),
+        };
+      }
+
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+  };
+
+  beforeEach(async () => {
+    originalFetch = global.fetch;
+    currentDate = '2026-11-28';
+    mockIsTabFocused = true;
+    mockFocusEffectCallback = null;
+    mockFocusEffectCleanup = null;
+    appStateListeners = [];
+
+    await AsyncStorage.clear();
+
+    jest.spyOn(Date.prototype, 'toLocaleDateString').mockImplementation(() => currentDate);
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
+      appStateListeners.push(handler);
+      return {
+        remove: () => {
+          appStateListeners = appStateListeners.filter((item) => item !== handler);
+        },
+      } as any;
+    });
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('does not refetch or reset game progress when refocusing on the same day', async () => {
+    await AsyncStorage.setItem('last_frog_name', 'Alice#ABC123');
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+      validWords: ['FUN'],
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText, getByText } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+
+    // Submit one valid guess ("FUN") to advance the game
+    await fireEvent.press(getByText('U'));
+    await fireEvent.press(getByText('N'));
+    await fireEvent.press(getByText('ENTER'));
+
+    await findByText('Nice! Next letter: R');
+    expect(getByText('FUN')).toBeTruthy();
+
+    const getWordCallsBefore = mockFetch.mock.calls.filter(([url]) =>
+      String(url).includes('/getword')
+    ).length;
+    expect(getWordCallsBefore).toBe(1);
+
+    // Switch away and return on the same day
+    await blurTab();
+    await focusTab();
+
+    const getWordCallsAfter = mockFetch.mock.calls.filter(([url]) =>
+      String(url).includes('/getword')
+    ).length;
+    expect(getWordCallsAfter).toBe(1);
+    expect(getByText('Nice! Next letter: R')).toBeTruthy();
+    expect(getByText('FUN')).toBeTruthy();
+  });
+
+  it('refreshes from already-solved state when returning to the tab on a new day', async () => {
+    await AsyncStorage.setItem('last_frog_name', 'Alice#ABC123');
+    await AsyncStorage.setItem('last_solved_date', '2026-11-28');
+    const mockFetch = createMockFetch({
+      wordsByDate: {
+        '2026-11-28': 'frog',
+        '2026-11-29': 'planet',
+      },
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText, queryByText } = await render(<App />);
+    await findByText("You have already solved today's puzzle!");
+
+    // Midnight rollover while user is on another tab, then switch back to Home
+    await blurTab();
+    currentDate = '2026-11-29';
+    await focusTab();
+
+    await findByText('6 letters. Starts with "P"');
+    expect(queryByText("You have already solved today's puzzle!")).toBeNull();
+    expect(
+      mockFetch.mock.calls.some(([url]) => String(url).includes('/getword?date=2026-11-29'))
+    ).toBe(true);
+  });
+
+  it('auto-refreshes an in-progress puzzle and resets game state on a new day', async () => {
+    await AsyncStorage.setItem('last_frog_name', 'Alice#ABC123');
+    const mockFetch = createMockFetch({
+      wordsByDate: {
+        '2026-11-28': 'frog',
+        '2026-11-29': 'planet',
+      },
+      validWords: ['FUN'],
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText, getByText, queryByText } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+
+    // Make progress on day 1
+    await fireEvent.press(getByText('U'));
+    await fireEvent.press(getByText('N'));
+    await fireEvent.press(getByText('ENTER'));
+    await findByText('Nice! Next letter: R');
+    expect(getByText('FUN')).toBeTruthy();
+
+    // Rollover to day 2 and refocus tab
+    await blurTab();
+    currentDate = '2026-11-29';
+    await focusTab();
+
+    await findByText('6 letters. Starts with "P"');
+    expect(queryByText('FUN')).toBeNull();
+    expect(queryByText('Words Used:')).toBeNull();
+    expect(getByText(/Turn: 1 \|/)).toBeTruthy();
+  });
+
+  it('refreshes when the app returns to foreground while already on the Home tab (and ignores background AppState when unfocused)', async () => {
+    await AsyncStorage.setItem('last_frog_name', 'Alice#ABC123');
+    const mockFetch = createMockFetch({
+      wordsByDate: {
+        '2026-11-28': 'frog',
+        '2026-11-29': 'planet',
+      },
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+
+    // While blurred (user is on another tab), foregrounding the app should not refresh Home early
+    await blurTab();
+    currentDate = '2026-11-29';
+    await emitAppState('active');
+    expect(
+      mockFetch.mock.calls.some(([url]) => String(url).includes('/getword?date=2026-11-29'))
+    ).toBe(false);
+
+    // Focus Home again on day 1 date first so we can test AppState refresh while focused
+    currentDate = '2026-11-28';
+    await focusTab();
+    expect(
+      mockFetch.mock.calls.some(([url]) => String(url).includes('/getword?date=2026-11-29'))
+    ).toBe(false);
+
+    // Advance date while Home stays focused, then bring app to active
+    currentDate = '2026-11-29';
+    await emitAppState('active');
+
+    await findByText('6 letters. Starts with "P"');
+  });
+
+  it('refreshes on web visibilitychange when returning to a visible tab on a new day', async () => {
+    const originalOS = Platform.OS;
+    const originalDocument = (global as any).document;
+    const originalWindow = (global as any).window;
+
+    const docListeners: Record<string, (() => void)[]> = {};
+    const winListeners: Record<string, (() => void)[]> = {};
+
+    Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+    (global as any).document = {
+      visibilityState: 'visible',
+      addEventListener: jest.fn((event: string, cb: () => void) => {
+        docListeners[event] = [...(docListeners[event] || []), cb];
+      }),
+      removeEventListener: jest.fn((event: string, cb: () => void) => {
+        docListeners[event] = (docListeners[event] || []).filter((item) => item !== cb);
+      }),
+    };
+    (global as any).window = {
+      addEventListener: jest.fn((event: string, cb: () => void) => {
+        winListeners[event] = [...(winListeners[event] || []), cb];
+      }),
+      removeEventListener: jest.fn((event: string, cb: () => void) => {
+        winListeners[event] = (winListeners[event] || []).filter((item) => item !== cb);
+      }),
+    };
+
+    try {
+      await AsyncStorage.setItem('last_frog_name', 'Alice#ABC123');
+      const mockFetch = createMockFetch({
+        wordsByDate: {
+          '2026-11-28': 'frog',
+          '2026-11-29': 'planet',
+          '2026-11-30': 'garden',
+        },
+      });
+      global.fetch = mockFetch as any;
+
+      const { findByText, unmount } = await render(<App />);
+      await findByText('4 letters. Starts with "F"');
+
+      // Tab hidden -> date changes -> tab becomes visible again
+      currentDate = '2026-11-29';
+      (global as any).document.visibilityState = 'hidden';
+      await act(async () => {
+        (docListeners['visibilitychange'] || []).forEach((cb) => cb());
+      });
+      expect(
+        mockFetch.mock.calls.some(([url]) => String(url).includes('/getword?date=2026-11-29'))
+      ).toBe(false);
+
+      (global as any).document.visibilityState = 'visible';
+      await act(async () => {
+        (docListeners['visibilitychange'] || []).forEach((cb) => cb());
+      });
+
+      await findByText('6 letters. Starts with "P"');
+
+      // Window regains focus on another new day while already visible
+      currentDate = '2026-11-30';
+      await act(async () => {
+        (winListeners['focus'] || []).forEach((cb) => cb());
+      });
+
+      await findByText('6 letters. Starts with "G"');
+
+      await unmount();
+    } finally {
+      Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+      (global as any).document = originalDocument;
+      (global as any).window = originalWindow;
+    }
+  });
+
+  it('keeps the existing puzzle and retries on next focus if rollover fetch fails', async () => {
+    await AsyncStorage.setItem('last_frog_name', 'Alice#ABC123');
+    let day2ShouldFail = true;
+    const mockFetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/version.json')) {
+        return { ok: true, json: async () => ({ version: '0.0.0' }) };
+      }
+      if (url.includes('/getword?date=2026-11-28')) {
+        return { ok: true, json: async () => ({ word: 'frog' }) };
+      }
+      if (url.includes('/getword?date=2026-11-29')) {
+        if (day2ShouldFail) {
+          throw new Error('Offline');
+        }
+        return { ok: true, json: async () => ({ word: 'planet' }) };
+      }
+      if (url.includes('/leaderboard?date=')) {
+        return { ok: true, json: async () => ({ players: [] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+
+    // First rollover attempt fails offline -> previous puzzle remains intact
+    await blurTab();
+    currentDate = '2026-11-29';
+    await focusTab();
+
+    await findByText('4 letters. Starts with "F"');
+
+    // Next focus once back online succeeds
+    day2ShouldFail = false;
+    await blurTab();
+    await focusTab();
+
+    await findByText('6 letters. Starts with "P"');
+  });
+
+  it('pins leaderboard submission and solved status to the loaded puzzle date if solved after midnight without refocusing', async () => {
+    await AsyncStorage.setItem('last_frog_name', 'Alice#ABC123');
+    const submittedPayloads: any[] = [];
+    const mockFetch = createMockFetch({
+      wordsByDate: {
+        '2026-11-28': 'frog',
+        '2026-11-29': 'planet',
+      },
+      onSubmit: (body) => submittedPayloads.push(body),
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText, getByText } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+
+    // Midnight passes while player stays uninterrupted on the Home screen and finishes yesterday's word
+    currentDate = '2026-11-29';
+    await fireEvent.press(getByText('R'));
+    await fireEvent.press(getByText('O'));
+    await fireEvent.press(getByText('G'));
+    await fireEvent.press(getByText('ENTER'));
+
+    await waitFor(() => {
+      expect(submittedPayloads.length).toBe(1);
+    });
+
+    expect(submittedPayloads[0].date).toBe('2026-11-28');
+    expect(await hasIdentitySolvedDate('Alice#ABC123', '2026-11-28')).toBe(true);
+    expect(await hasIdentitySolvedDate('Alice#ABC123', '2026-11-29')).toBe(false);
+
+    // Next time they switch back to Home, today's fresh puzzle loads (not locked out!)
+    await blurTab();
+    await focusTab();
+
+    await findByText('6 letters. Starts with "P"');
+  });
+
+  it('preserves exact player tag and solved status when deleting and recreating the same name locally', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Jeff#AB12CD');
+    const submittedPayloads: any[] = [];
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+      leaderboardByDate: {
+        '2026-11-28': [],
+      },
+      onSubmit: (body) => submittedPayloads.push(body),
+    });
+    global.fetch = mockFetch as any;
+
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      const confirmBtn = buttons?.find((b) => b.text === 'Change');
+      confirmBtn?.onPress?.();
+    });
+
+    const { findByText, getByPlaceholderText, getByText } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+
+    // Solve as Jeff#AB12CD
+    await fireEvent.press(getByText('R'));
+    await fireEvent.press(getByText('O'));
+    await fireEvent.press(getByText('G'));
+    await fireEvent.press(getByText('ENTER'));
+
+    await waitFor(() => {
+      expect(submittedPayloads.length).toBe(1);
+    });
+    expect(submittedPayloads[0].username).toBe('Jeff#AB12CD');
+
+    // Delete name via "Not you?"
+    await fireEvent.press(getByText('Not you?'));
+    await findByText('No name set');
+    expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toBeNull();
+
+    // Recreate "Jeff" via "Setup Name"
+    await fireEvent.press(getByText('Setup Name'));
+    await fireEvent.changeText(getByPlaceholderText('Enter Name (max 12 chars)'), 'Jeff');
+    await fireEvent.press(getByText('SAVE'));
+
+    await findByText("You have already solved today's puzzle!");
+    // Exact original Jeff#AB12CD ID is restored so leaderboard stays tied to this player
+    expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toBe('Jeff#AB12CD');
+  });
+
+  it('does not lock out another Jeff on a different device when a different Jeff#TAG is on the leaderboard', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Jeff#LOCAL2');
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+      leaderboardByDate: {
+        '2026-11-28': [
+          { username: 'Jeff#OTHER1', score: 309.5 },
+          { username: 'Jeff', score: 205.0 },
+        ],
+      },
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText, queryByText } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+
+    // Wait for background leaderboard verification to complete
+    await waitFor(() => {
+      expect(
+        mockFetch.mock.calls.some(([url]) => String(url).includes('/leaderboard?date=2026-11-28'))
+      ).toBe(true);
+    });
+
+    // Give background check a tick to settle and verify this Jeff is NOT falsely marked as solved
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(queryByText("You have already solved today's puzzle!")).toBeNull();
+    expect(await hasIdentitySolvedDate('Jeff#LOCAL2', '2026-11-28')).toBe(false);
+  });
+
+  it('detects already-solved status from the server when the exact name#TAG matches', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Jeff#SAME01');
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+      leaderboardByDate: {
+        '2026-11-28': [{ username: 'Jeff#SAME01', score: 309.5 }],
+      },
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText } = await render(<App />);
+    await findByText("You have already solved today's puzzle!");
+    expect(await hasIdentitySolvedDate('Jeff#SAME01', '2026-11-28')).toBe(true);
+  });
+});
