@@ -1,0 +1,12 @@
+# Revalidate HTML pages, manifests, and version.json on every load so new deploys appear immediately
+/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+# Content-hashed Expo JS/CSS bundles and static assets can be cached immutably for 1 year
+/_expo/static/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
