@@ -1,13 +1,21 @@
 import { Tabs } from 'expo-router';
 import React from 'react';
-import { Platform } from 'react-native';
+import { Platform, type ViewStyle } from 'react-native';
 
 import { HapticTab } from '@/components/haptic-tab';
 import { AppIcon } from '@/components/ui/app-icon';
 import { useAppTheme } from '@/hooks/theme-context';
+import { useSafeInsets } from '@/hooks/use-safe-insets';
 
 export default function TabLayout() {
   const { palette } = useAppTheme();
+  const insets = useSafeInsets();
+
+  const nativeBottomPadding = Math.max(insets.bottom, 10);
+  const webSafeBottomPadding =
+    Platform.OS === 'web'
+      ? ({ paddingBottom: 'calc(10px + env(safe-area-inset-bottom, 0px))' } as unknown as ViewStyle)
+      : { paddingBottom: nativeBottomPadding };
 
   return (
     <Tabs
@@ -16,18 +24,35 @@ export default function TabLayout() {
         tabBarInactiveTintColor: palette.tabInactive,
         headerShown: false,
         tabBarButton: HapticTab,
-        tabBarStyle: {
-          backgroundColor: palette.tabBarBg,
-          borderTopColor: palette.tabBarBorder,
-          borderTopWidth: 1,
-          height: Platform.OS === 'ios' ? 84 : 62,
-          paddingTop: 6,
-          paddingBottom: Platform.OS === 'ios' ? 24 : 8,
+        tabBarLabelPosition: 'below-icon',
+        tabBarStyle: [
+          {
+            backgroundColor: palette.tabBarBg,
+            borderTopColor: palette.tabBarBorder,
+            borderTopWidth: 1,
+            height: 'auto',
+            minHeight: Platform.OS === 'web' ? 66 : 56 + nativeBottomPadding,
+            paddingTop: 6,
+          },
+          webSafeBottomPadding,
+        ],
+        tabBarItemStyle: {
+          paddingVertical: 4,
+          justifyContent: 'center',
+          alignItems: 'center',
+        },
+        tabBarIconStyle: {
+          width: 24,
+          height: 22,
+          marginBottom: 0,
         },
         tabBarLabelStyle: {
           fontSize: 11,
+          lineHeight: 15,
           fontWeight: '700',
           marginTop: 2,
+          marginBottom: 0,
+          includeFontPadding: false,
         },
       }}
     >

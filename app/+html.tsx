@@ -74,7 +74,7 @@ export default function Root({ children, pathname }: RootProps) {
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
         <meta
           name="viewport"
-          content="width=device-width, initial-scale=1, shrink-to-fit=no"
+          content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover"
         />
 
         {/* Static + Route-aware Title, Description, Robots & Canonical (adopted on client by expo-router/head via data-rh="true") */}
@@ -156,6 +156,12 @@ export default function Root({ children, pathname }: RootProps) {
 
         {/* Preserve exact React Native Web full-height flex layout & SSR styles */}
         <ScrollViewStyleReset />
+        <style
+          dangerouslySetInnerHTML={{
+            __html:
+              'html, body { height: 100%; height: 100dvh; } #root { height: 100%; height: 100dvh; }',
+          }}
+        />
         {headNodes}
       </head>
       <body {...bodyAttributes}>
