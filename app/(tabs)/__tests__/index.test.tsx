@@ -1,7 +1,7 @@
 import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Alert, AppState, Platform, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 import { hasIdentitySolvedDate, LAST_FROG_NAME_KEY } from '@/constants/player-identity';
 import App from '../index';
@@ -471,11 +471,6 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
     });
     global.fetch = mockFetch as any;
 
-    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
-      const confirmBtn = buttons?.find((b) => b.text === 'Change');
-      confirmBtn?.onPress?.();
-    });
-
     const { findByText, getByPlaceholderText, getByText } = await render(<App />);
     await findByText('4 letters. Starts with "F"');
 
@@ -490,8 +485,9 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
     });
     expect(submittedPayloads[0].username).toBe('Jeff#AB12CD');
 
-    // Delete name via "Not you?"
+    // Delete name via "Not you?" -> confirm in-app modal
     await fireEvent.press(getByText('Not you?'));
+    await fireEvent.press(await findByText('Change'));
     await findByText('No name set');
     expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toBeNull();
 
@@ -549,5 +545,154 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
     const { findByText } = await render(<App />);
     await findByText("You have already solved today's puzzle!");
     expect(await hasIdentitySolvedDate('Jeff#SAME01', '2026-11-28')).toBe(true);
+  });
+
+  it('persists and restores in-progress daily puzzle progress across remounts', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+      validWords: ['FUN'],
+    });
+    global.fetch = mockFetch as any;
+
+    const firstRender = await render(<App />);
+    await firstRender.findByText('4 letters. Starts with "F"');
+
+    await fireEvent.press(firstRender.getByText('U'));
+    await fireEvent.press(firstRender.getByText('N'));
+    await fireEvent.press(firstRender.getByText('ENTER'));
+    await firstRender.findByText('Nice! Next letter: R');
+    await firstRender.unmount();
+
+    // Remount on the same day -> progress is restored instead of reset
+    const secondRender = await render(<App />);
+    await secondRender.findByText('Welcome back! Prefix: "FR"');
+    expect(secondRender.getByText('FUN')).toBeTruthy();
+    expect(secondRender.getByText(/Turn: 2 \|/)).toBeTruthy();
+  });
+
+  it('shows an error card with TRY AGAIN when initial daily fetch fails and recovers on retry', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+    let shouldFail = true;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/version.json')) {
+        return { ok: true, json: async () => ({ version: '0.0.0' }) };
+      }
+      if (url.includes('/getword?date=')) {
+        if (shouldFail) throw new Error('Offline');
+        return { ok: true, json: async () => ({ word: 'frog' }) };
+      }
+      if (url.includes('/leaderboard?date=')) {
+        return { ok: true, json: async () => ({ players: [] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }) as any;
+
+    const { findByTestId, findByText, getByText } = await render(<App />);
+    await findByTestId('daily-load-error');
+
+    shouldFail = false;
+    await fireEvent.press(getByText('TRY AGAIN'));
+    await findByText('4 letters. Starts with "F"');
+  });
+
+  it('keeps typed letters in place on dictionary rejection so a typo can be fixed with backspace', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+      validWords: ['FUN'],
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText, getByLabelText, getByText } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+
+    // Type "FUX" (not in dictionary)
+    await fireEvent.press(getByText('U'));
+    await fireEvent.press(getByText('X'));
+    await fireEvent.press(getByText('ENTER'));
+
+    await findByText('"FUX" isn\'t in our dictionary.');
+    // Typed letters remain so one backspace + 'N' fixes it to "FUN"
+    expect(getByLabelText('Letter 3: X, typed')).toBeTruthy();
+
+    await fireEvent.press(getByLabelText('Backspace'));
+    await fireEvent.press(getByText('N'));
+    await fireEvent.press(getByText('ENTER'));
+    await findByText('Nice! Next letter: R');
+  });
+
+  it('allows reopening How to Play from the header button and shows semver update banner for 1.0.10', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/version.json')) {
+        return { ok: true, json: async () => ({ version: '1.0.10' }) };
+      }
+      if (url.includes('/getword?date=')) {
+        return { ok: true, json: async () => ({ word: 'frog' }) };
+      }
+      if (url.includes('/leaderboard?date=')) {
+        return { ok: true, json: async () => ({ players: [] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }) as any;
+
+    const { findByText, getByTestId } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+    await findByText('Update available (v1.0.10)');
+
+    await fireEvent.press(getByTestId('header-rules-btn'));
+    await findByText('How to Play');
+    await fireEvent.press(getByTestId('rules-modal-close-btn'));
+  });
+
+  it('does not hijack Cmd/Ctrl browser shortcuts on web physical keyboard', async () => {
+    const originalOS = Platform.OS;
+    const originalDocument = (global as any).document;
+    const originalWindow = (global as any).window;
+    const winListeners: Record<string, ((e: any) => void)[]> = {};
+
+    Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+    (global as any).document = {
+      visibilityState: 'visible',
+      activeElement: { tagName: 'BODY' },
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    };
+    (global as any).window = {
+      addEventListener: jest.fn((event: string, cb: (e: any) => void) => {
+        winListeners[event] = [...(winListeners[event] || []), cb];
+      }),
+      removeEventListener: jest.fn((event: string, cb: (e: any) => void) => {
+        winListeners[event] = (winListeners[event] || []).filter((item) => item !== cb);
+      }),
+    };
+
+    try {
+      await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+      global.fetch = createMockFetch({
+        wordsByDate: { '2026-11-28': 'frog' },
+      }) as any;
+
+      const { findByText, queryByLabelText, unmount } = await render(<App />);
+      await findByText('4 letters. Starts with "F"');
+
+      const preventDefault = jest.fn();
+      await act(async () => {
+        (winListeners['keydown'] || []).forEach((cb) =>
+          cb({ key: 'r', metaKey: true, ctrlKey: false, altKey: false, preventDefault })
+        );
+      });
+
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(queryByLabelText('Letter 2: R, typed')).toBeNull();
+      await unmount();
+    } finally {
+      Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+      (global as any).document = originalDocument;
+      (global as any).window = originalWindow;
+    }
   });
 });

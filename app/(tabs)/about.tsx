@@ -1,17 +1,32 @@
-import { SeoHead } from '@/components/seo-head';
-import { ROUTE_SEO } from '@/constants/seo';
 import React from 'react';
 import {
+  Image,
   Linking,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
-  View
+  View,
 } from 'react-native';
 
+import { SeoHead } from '@/components/seo-head';
+import { AppIcon } from '@/components/ui/app-icon';
+import { ROUTE_SEO } from '@/constants/seo';
+import { MAX_CONTENT_WIDTH } from '@/constants/theme';
+import { CURRENT_VERSION } from '@/constants/version';
+import { useAppTheme, type ThemePreference } from '@/hooks/theme-context';
+import { useSafeInsets } from '@/hooks/use-safe-insets';
+
+const THEME_OPTIONS: { key: ThemePreference; label: string }[] = [
+  { key: 'system', label: 'System' },
+  { key: 'light', label: 'Light' },
+  { key: 'dark', label: 'Dark' },
+];
+
 export default function AboutScreen() {
+  const { palette, preference, setPreference } = useAppTheme();
+  const insets = useSafeInsets();
 
   const openPayPalLink = () => {
     Linking.openURL('https://paypal.me/superjeffc');
@@ -19,139 +34,252 @@ export default function AboutScreen() {
   const openVenmoLink = () => {
     Linking.openURL('https://venmo.com/superjeffc');
   };
-
   const openPortfolio = () => {
     Linking.openURL('https://superjeffc.com');
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView
+      style={[styles.screen, { backgroundColor: palette.pageBg }]}
+      contentContainerStyle={[
+        styles.container,
+        { paddingTop: Math.max(insets.top + 16, 24) },
+      ]}
+    >
       <SeoHead {...ROUTE_SEO.about} />
 
-      {/* Header Section */}
-      <View style={styles.headerSection}>
-        <Text style={styles.title}>Word Frog</Text>
-        <Text style={styles.version}>Version 1.0.9</Text>
-      </View>
-
-      {/* Developer Info */}
-      <View style={styles.card}>
-        <Text style={styles.label}>Created by</Text>
-        <Text style={styles.developerName}>Jeff Chan</Text>
-        <TouchableOpacity style={styles.profileButton} onPress={openPortfolio}>
-          <Text style={styles.donateText}>Visit my Website</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Privacy Policy Info */}
-      <View style={styles.card}>
-        <Text style={styles.label}>Privacy Policy</Text>
-        <Text style={styles.description}>
-          I do not collect any data!
-        </Text>
-      </View>
-
-      {/* Donation Section */}
-      {Platform.OS === 'web' && (
-        <View style={styles.card}>
-          <Text style={styles.label}>Support the App</Text>
-          <Text style={styles.description}>
-            If you enjoy playing Word Frog, consider buying me a coffee to keep the updates coming!
+      <View style={styles.contentColumn}>
+        {/* Header Section */}
+        <View style={styles.headerSection}>
+          <Image
+            source={require('../../assets/images/froghead.webp')}
+            style={styles.mascot}
+          />
+          <Text style={[styles.title, { color: palette.titleText }]}>Word Frog</Text>
+          <Text style={[styles.version, { color: palette.textMuted }]}>
+            Version {CURRENT_VERSION}
           </Text>
+        </View>
 
-          <TouchableOpacity style={styles.donateButton} onPress={openPayPalLink}>
-            <Text style={styles.donateText}>Paypal</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.donateButton} onPress={openVenmoLink}>
-            <Text style={styles.donateText}>Venmo</Text>
+        {/* Appearance / Theme Selector */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: palette.surfaceBg, borderColor: palette.surfaceBorder },
+          ]}
+        >
+          <Text style={[styles.label, { color: palette.accentText }]}>Appearance</Text>
+          <View style={styles.themeRow} accessibilityRole="radiogroup">
+            {THEME_OPTIONS.map((opt) => {
+              const active = preference === opt.key;
+              return (
+                <TouchableOpacity
+                  key={opt.key}
+                  style={[
+                    styles.themeOption,
+                    {
+                      backgroundColor: active ? palette.accent : palette.inputBg,
+                      borderColor: active ? palette.accent : palette.surfaceBorder,
+                    },
+                  ]}
+                  onPress={() => setPreference(opt.key)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Text
+                    style={[
+                      styles.themeOptionText,
+                      { color: active ? '#ffffff' : palette.textPrimary },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Developer Info */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: palette.surfaceBg, borderColor: palette.surfaceBorder },
+          ]}
+        >
+          <Text style={[styles.label, { color: palette.accentText }]}>Created by</Text>
+          <Text style={[styles.developerName, { color: palette.textPrimary }]}>Jeff Chan</Text>
+          <TouchableOpacity
+            style={[styles.primaryButton, { backgroundColor: palette.accent }]}
+            onPress={openPortfolio}
+            accessibilityRole="link"
+          >
+            <Text style={styles.buttonText}>Visit my Website</Text>
           </TouchableOpacity>
         </View>
-      )}
 
+        {/* Privacy Policy Info */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: palette.surfaceBg, borderColor: palette.surfaceBorder },
+          ]}
+        >
+          <Text style={[styles.label, { color: palette.accentText }]}>Privacy Policy</Text>
+          <Text style={[styles.description, { color: palette.textSecondary }]}>
+            Word Frog does not track you or use third-party analytics. Only your chosen leaderboard
+            display name and daily score are sent to show on the public leaderboard; personal
+            streaks and stats stay stored locally on your device.
+          </Text>
+        </View>
+
+        {/* Donation Section */}
+        {Platform.OS === 'web' ? (
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: palette.surfaceBg, borderColor: palette.surfaceBorder },
+            ]}
+          >
+            <Text style={[styles.label, { color: palette.accentText }]}>Support the App</Text>
+            <Text style={[styles.description, { color: palette.textSecondary }]}>
+              If you enjoy playing Word Frog, consider buying me a coffee to keep the updates
+              coming!
+            </Text>
+
+            <View style={styles.supportButtonsRow}>
+              <TouchableOpacity
+                style={[styles.supportButton, { backgroundColor: palette.shareBg }]}
+                onPress={openPayPalLink}
+                accessibilityRole="link"
+              >
+                <AppIcon name="sparkles" size={16} color="#ffffff" />
+                <Text style={styles.buttonText}>PayPal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.supportButton, { backgroundColor: palette.accent }]}
+                onPress={openVenmoLink}
+                accessibilityRole="link"
+              >
+                <AppIcon name="sparkles" size={16} color="#ffffff" />
+                <Text style={styles.buttonText}>Venmo</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+  },
   container: {
     flexGrow: 1,
-    backgroundColor: '#f3f4f6',
-    padding: 20,
+    paddingHorizontal: 16,
+    paddingBottom: 32,
+    alignItems: 'center',
+  },
+  contentColumn: {
+    width: '100%',
+    maxWidth: MAX_CONTENT_WIDTH,
     alignItems: 'center',
   },
   headerSection: {
     alignItems: 'center',
-    marginBottom: 30,
+    marginBottom: 22,
+  },
+  mascot: {
+    width: 64,
+    height: 64,
+    resizeMode: 'contain',
+    marginBottom: 8,
   },
   title: {
     fontSize: 32,
-    fontWeight: 'bold',
-    color: '#333',
-    marginTop: 10,
+    fontWeight: '900',
+    letterSpacing: -0.5,
   },
   version: {
-    fontSize: 16,
-    color: '#888',
-    marginTop: 5,
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 4,
   },
   card: {
-    backgroundColor: 'white',
     width: '100%',
-    padding: 10,
-    borderRadius: 15,
-    marginBottom: 10,
+    padding: 20,
+    borderRadius: 18,
+    borderWidth: 1,
+    marginBottom: 14,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.08,
     shadowRadius: 4,
+    elevation: 2,
     alignItems: 'center',
   },
   label: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#3b82f6',
+    fontSize: 12,
+    fontWeight: '800',
     textTransform: 'uppercase',
     marginBottom: 10,
     letterSpacing: 1,
   },
+  themeRow: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 8,
+  },
+  themeOption: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  themeOptionText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
   developerName: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#333',
-    marginBottom: 10,
+    fontSize: 22,
+    fontWeight: '800',
+    marginBottom: 14,
   },
   description: {
-    fontSize: 16,
-    color: '#555',
+    fontSize: 14,
     textAlign: 'center',
-    lineHeight: 24,
-    marginBottom: 20,
+    lineHeight: 21,
   },
-  donateButton: {
-    backgroundColor: '#ff5555', // Red color for attention
-    paddingVertical: 15,
-    paddingHorizontal: 30,
-    borderRadius: 30,
+  primaryButton: {
+    paddingVertical: 13,
+    paddingHorizontal: 26,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+  },
+  supportButtonsRow: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
+    marginTop: 16,
+  },
+  supportButton: {
+    flex: 1,
+    paddingVertical: 13,
+    paddingHorizontal: 18,
+    borderRadius: 999,
     flexDirection: 'row',
     alignItems: 'center',
-    width: '100%',
     justifyContent: 'center',
-    margin: 10,
+    gap: 6,
   },
-  profileButton: {
-    backgroundColor: '#179ee7ff', // Red color for attention
-    paddingVertical: 15,
-    paddingHorizontal: 30,
-    borderRadius: 30,
-    flexDirection: 'row',
-    alignItems: 'center',
-    width: '100%',
-    justifyContent: 'center',
-    margin: 10,
-  },
-  donateText: {
-    color: 'white',
-    fontSize: 18,
-    fontWeight: 'bold',
+  buttonText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '800',
   },
 });

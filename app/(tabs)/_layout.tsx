@@ -3,57 +3,84 @@ import React from 'react';
 import { Platform } from 'react-native';
 
 import { HapticTab } from '@/components/haptic-tab';
-import { Colors } from '@/constants/theme';
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { AppIcon } from '@/components/ui/app-icon';
+import { useAppTheme } from '@/hooks/theme-context';
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
+  const { palette } = useAppTheme();
 
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: Colors[colorScheme ?? 'light'].tint,
+        tabBarActiveTintColor: palette.accent,
+        tabBarInactiveTintColor: palette.tabInactive,
         headerShown: false,
         tabBarButton: HapticTab,
-        tabBarLabelPosition: 'beside-icon',
-        tabBarIconStyle: { display: 'none' },
-        tabBarItemStyle: {
-          justifyContent: 'center',
-          alignItems: 'center',
+        tabBarStyle: {
+          backgroundColor: palette.tabBarBg,
+          borderTopColor: palette.tabBarBorder,
+          borderTopWidth: 1,
+          height: Platform.OS === 'ios' ? 84 : 62,
+          paddingTop: 6,
+          paddingBottom: Platform.OS === 'ios' ? 24 : 8,
         },
         tabBarLabelStyle: {
-          fontSize: Platform.OS === 'android' ? 12 : 15,
-          fontWeight: '600',
-          marginBottom: 0, // Reset any margins pushing it down
-          position: 'relative', // Ensure it respects flexbox
+          fontSize: 11,
+          fontWeight: '700',
+          marginTop: 2,
         },
-      }}>
+      }}
+    >
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Home',
-          tabBarIcon: () => null
+          title: 'Daily',
+          tabBarIcon: ({ color }) => (
+            <AppIcon
+              name="calendar"
+              size={20}
+              color={typeof color === 'string' ? color : palette.tabInactive}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="practice"
         options={{
           title: 'Practice',
-          tabBarIcon: () => null
+          tabBarIcon: ({ color }) => (
+            <AppIcon
+              name="sparkles"
+              size={20}
+              color={typeof color === 'string' ? color : palette.tabInactive}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="leaderboard"
         options={{
           title: 'Leaderboard',
-          tabBarIcon: () => null
+          tabBarIcon: ({ color }) => (
+            <AppIcon
+              name="trophy"
+              size={20}
+              color={typeof color === 'string' ? color : palette.tabInactive}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="about"
         options={{
           title: 'About',
-          tabBarIcon: () => null
+          tabBarIcon: ({ color }) => (
+            <AppIcon
+              name="info"
+              size={20}
+              color={typeof color === 'string' ? color : palette.tabInactive}
+            />
+          ),
         }}
       />
     </Tabs>

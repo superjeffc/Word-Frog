@@ -228,6 +228,34 @@ describe('Dictionary Worker', () => {
       const fallbacks = ["FROG", "LEAP", "POND", "TOAD", "WATER", "GREEN", "JUMP", "CROAK"];
       expect(fallbacks).toContain(data.word);
     });
+
+    it('filters random words by optional minLength and maxLength query parameters', async () => {
+      let callCount = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation(async () => {
+          callCount++;
+          const word = callCount === 1 ? 'frog' : 'planet';
+          return new Response(JSON.stringify({ word }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        })
+      );
+
+      const request = new Request('http://localhost/random?minLength=6&maxLength=7', {
+        method: 'GET',
+        headers: { Origin: MOCK_ORIGIN },
+      });
+      const ctx = createExecutionContext();
+      // @ts-ignore
+      const response = await worker.fetch(request, env, ctx);
+      await waitOnExecutionContext(ctx);
+
+      expect(response.status).toBe(200);
+      const data = (await response.json()) as any;
+      expect(data.word).toBe('PLANET');
+    });
   });
 
   describe('/request-word endpoint', () => {

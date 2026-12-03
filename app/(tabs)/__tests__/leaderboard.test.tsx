@@ -16,6 +16,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 
 jest.mock('expo-router', () => ({
+  router: { navigate: jest.fn() },
   useFocusEffect: (cb: () => void | (() => void)) => {
     const ReactModule = jest.requireActual<typeof import('react')>('react');
     ReactModule.useEffect(() => {
@@ -88,5 +89,33 @@ describe('LeaderboardScreen player identity matching', () => {
       mockFocusEffectCallback?.();
     });
     expect(await findAllByText('YOU')).toHaveLength(1);
+  });
+
+  it('displays a pinned Your Rank card when the player finishes outside the top 10', async () => {
+    await saveActivePlayerName('Jeff#OUT123');
+
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        players: [{ username: 'Alice#TOP001', score: 409.12 }],
+        stats: { total_today: 25, total_all_time: 100 },
+        user_rank: { rank: 14, username: 'Jeff#OUT123', score: 205.5 },
+      }),
+    }) as any;
+
+    const { findByTestId, findByText } = await render(<LeaderboardScreen />);
+    await findByTestId('pinned-user-rank');
+    expect(await findByText('#14')).toBeTruthy();
+    expect(await findByText('205.50')).toBeTruthy();
+  });
+
+  it('shows a dedicated error state with TRY AGAIN on fetch failure instead of an empty board', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    global.fetch = jest.fn().mockRejectedValue(new Error('Network down')) as any;
+
+    const { findByTestId, findByText, queryByText } = await render(<LeaderboardScreen />);
+    await findByTestId('leaderboard-error-state');
+    expect(await findByText('TRY AGAIN')).toBeTruthy();
+    expect(queryByText('No solves yet today!')).toBeNull();
   });
 });

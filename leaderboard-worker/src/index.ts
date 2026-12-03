@@ -73,14 +73,15 @@ export default {
       }
     }
 
-    // 3. GET: Fetch today's top 10 scores
+    // 3. GET: Fetch today's top 10 scores (and optional requesting player's rank)
     if (request.method === "GET" && url.pathname === "/leaderboard") {
       const clientDate = url.searchParams.get("date") || new Date().toISOString().split('T')[0];
       const isNewVersion = url.searchParams.get("v") === "2";
+      const requestedUsername = (url.searchParams.get("username") || "").trim();
 
       try {
         // Run index-optimized queries in batch
-        const [leaderboard, todayStats, totalAllTime] = await Promise.all([
+        const [leaderboard, todayStats, totalAllTime, userEntry] = await Promise.all([
           // Query 1: Top 10 uses index idx_leaderboard_date_score (game_date, score DESC)
           env.DB.prepare(`
             SELECT username, score 
@@ -98,8 +99,33 @@ export default {
           `).bind(clientDate).first<{ total_today: number }>(),
 
           // Query 3: Total all-time read from KV (0 D1 row reads)
-          getTotalAllTime()
+          getTotalAllTime(),
+
+          // Query 4: Optional user entry lookup for rank outside top 10
+          requestedUsername
+            ? env.DB.prepare(`
+                SELECT username, score
+                FROM leaderboard
+                WHERE game_date = ? AND LOWER(username) = LOWER(?)
+                LIMIT 1
+              `).bind(clientDate, requestedUsername).first<{ username: string; score: number }>()
+            : Promise.resolve(null),
         ]);
+
+        let userRank: { rank: number; username: string; score: number } | null = null;
+        if (userEntry) {
+          const rankRow = await env.DB.prepare(`
+            SELECT COUNT(*) + 1 as rank
+            FROM leaderboard
+            WHERE game_date = ? AND score > ?
+          `).bind(clientDate, userEntry.score).first<{ rank: number }>();
+
+          userRank = {
+            rank: rankRow?.rank ?? 1,
+            username: userEntry.username,
+            score: userEntry.score,
+          };
+        }
 
         // --- MASKING LOGIC START ---
         const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -115,7 +141,8 @@ export default {
             stats: {
               total_today: todayStats?.total_today ?? 0,
               total_all_time: totalAllTime
-            }
+            },
+            ...(requestedUsername ? { user_rank: userRank } : {}),
           }, { headers });
         } else {
           return Response.json(maskedPlayers, { headers });

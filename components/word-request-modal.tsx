@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -18,6 +18,7 @@ import {
   type WordRequestMode,
   type WordRequestResult,
 } from '@/constants/dictionary-api';
+import { useAppTheme } from '@/hooks/theme-context';
 
 type WordRequestCompletedResult = Extract<
   WordRequestResult,
@@ -47,6 +48,7 @@ function WordRequestForm({
   onCompleted,
   onSubmittingChange,
 }: WordRequestFormProps) {
+  const { palette } = useAppTheme();
   const [note, setNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -55,6 +57,18 @@ function WordRequestForm({
     if (isSubmitting) return;
     onClose();
   };
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSubmitting, onClose]);
 
   const handleSubmit = async () => {
     if (isSubmitting || !word) return;
@@ -89,34 +103,56 @@ function WordRequestForm({
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={styles.modalOverlay}
+      style={[styles.modalOverlay, { backgroundColor: palette.overlayBg }]}
     >
-      <View style={styles.modalContent}>
+      <View
+        style={[
+          styles.modalContent,
+          { backgroundColor: palette.surfaceBg, borderColor: palette.surfaceBorder },
+        ]}
+      >
         <View style={styles.titleRow}>
-          <Text style={styles.modalTitle}>Request Word</Text>
+          <Text style={[styles.modalTitle, { color: palette.titleText }]}>Request Word</Text>
           <Image
             source={require('../assets/images/froghead.webp')}
             style={styles.frogIcon}
           />
         </View>
 
-        <View style={styles.wordBadge}>
-          <Text style={styles.wordBadgeText} testID="word-request-target">
+        <View
+          style={[
+            styles.wordBadge,
+            { backgroundColor: palette.accentSoftBg, borderColor: palette.accentSoftBorder },
+          ]}
+        >
+          <Text
+            style={[styles.wordBadgeText, { color: palette.accentText }]}
+            testID="word-request-target"
+          >
             {word}
           </Text>
         </View>
 
-        <Text style={styles.description}>
+        <Text style={[styles.description, { color: palette.textSecondary }]}>
           Think this is a valid English word? Submit it for review to add it to the Word Frog dictionary.
         </Text>
 
         <View style={styles.noteSection}>
-          <Text style={styles.noteLabel}>Optional note or definition</Text>
+          <Text style={[styles.noteLabel, { color: palette.accentText }]}>
+            Optional note or definition
+          </Text>
           <TextInput
             testID="word-request-note-input"
-            style={styles.noteInput}
+            style={[
+              styles.noteInput,
+              {
+                backgroundColor: palette.inputBg,
+                borderColor: palette.inputBorder,
+                color: palette.inputText,
+              },
+            ]}
             placeholder="e.g., plural form, common slang, or quick definition"
-            placeholderTextColor="#999"
+            placeholderTextColor={palette.inputPlaceholder}
             value={note}
             onChangeText={setNote}
             maxLength={MAX_WORD_REQUEST_NOTE_LENGTH}
@@ -125,31 +161,51 @@ function WordRequestForm({
             editable={!isSubmitting}
             textAlignVertical="top"
           />
-          <Text style={styles.charCount}>
+          <Text style={[styles.charCount, { color: palette.textMuted }]}>
             {note.length}/{MAX_WORD_REQUEST_NOTE_LENGTH}
           </Text>
         </View>
 
         {errorText ? (
-          <View style={styles.errorBox} testID="word-request-error">
-            <Text style={styles.errorText}>{errorText}</Text>
+          <View
+            style={[
+              styles.errorBox,
+              { backgroundColor: palette.errorBg, borderColor: palette.errorBorder },
+            ]}
+            testID="word-request-error"
+          >
+            <Text style={[styles.errorText, { color: palette.errorText }]}>{errorText}</Text>
           </View>
         ) : null}
 
         <View style={styles.buttonsRow}>
           <TouchableOpacity
             testID="word-request-cancel-btn"
-            style={[styles.btn, styles.cancelBtn, isSubmitting && styles.disabledBtn]}
+            style={[
+              styles.btn,
+              {
+                backgroundColor: palette.cancelBg,
+                borderColor: palette.cancelBorder,
+                borderWidth: 1,
+              },
+              isSubmitting && styles.disabledBtn,
+            ]}
             onPress={handleClose}
             disabled={isSubmitting}
+            accessibilityRole="button"
           >
-            <Text style={styles.cancelBtnText}>CANCEL</Text>
+            <Text style={[styles.cancelBtnText, { color: palette.cancelText }]}>CANCEL</Text>
           </TouchableOpacity>
           <TouchableOpacity
             testID="word-request-submit-btn"
-            style={[styles.btn, styles.submitBtn, isSubmitting && styles.disabledBtn]}
+            style={[
+              styles.btn,
+              { backgroundColor: palette.accent },
+              isSubmitting && styles.disabledBtn,
+            ]}
             onPress={handleSubmit}
             disabled={isSubmitting}
+            accessibilityRole="button"
           >
             {isSubmitting ? (
               <ActivityIndicator color="#fff" size="small" />
@@ -179,7 +235,7 @@ export function WordRequestModal({
 
   return (
     <Modal
-      animationType="slide"
+      animationType="fade"
       transparent={true}
       visible={visible}
       onRequestClose={handleRequestClose}
@@ -203,7 +259,6 @@ export function WordRequestModal({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 20,
@@ -211,8 +266,8 @@ const styles = StyleSheet.create({
   modalContent: {
     width: '100%',
     maxWidth: 420,
-    backgroundColor: '#fff',
     borderRadius: 20,
+    borderWidth: 1,
     padding: 24,
     alignItems: 'center',
     elevation: 5,
@@ -230,7 +285,6 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: Platform.OS === 'android' ? 20 : 24,
     fontWeight: 'bold',
-    color: '#2e7d32',
   },
   frogIcon: {
     width: 34,
@@ -239,8 +293,6 @@ const styles = StyleSheet.create({
     resizeMode: 'contain',
   },
   wordBadge: {
-    backgroundColor: '#e8f5e9',
-    borderColor: '#81c784',
     borderWidth: 2,
     borderRadius: 12,
     paddingVertical: 8,
@@ -250,12 +302,10 @@ const styles = StyleSheet.create({
   wordBadgeText: {
     fontSize: 22,
     fontWeight: '900',
-    color: '#1b5e20',
     letterSpacing: 3,
   },
   description: {
     fontSize: 14,
-    color: '#555',
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: 16,
@@ -267,31 +317,24 @@ const styles = StyleSheet.create({
   noteLabel: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#2e7d32',
     marginBottom: 6,
   },
   noteInput: {
     width: '100%',
     minHeight: 76,
-    backgroundColor: '#f9f9f9',
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: '#c8e6c9',
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    color: '#333',
   },
   charCount: {
     fontSize: 11,
-    color: '#888',
     textAlign: 'right',
     marginTop: 4,
   },
   errorBox: {
     width: '100%',
-    backgroundColor: '#ffebee',
-    borderColor: '#ef9a9a',
     borderWidth: 1,
     borderRadius: 10,
     paddingVertical: 8,
@@ -300,7 +343,6 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: 13,
-    color: '#c62828',
     textAlign: 'center',
     fontWeight: '600',
   },
@@ -309,6 +351,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     width: '100%',
     marginTop: 8,
+    gap: 10,
   },
   btn: {
     flex: 1,
@@ -316,18 +359,10 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginHorizontal: 5,
-  },
-  cancelBtn: {
-    backgroundColor: '#e0e0e0',
   },
   cancelBtnText: {
-    color: '#555',
     fontWeight: 'bold',
     fontSize: 15,
-  },
-  submitBtn: {
-    backgroundColor: '#2e7d32',
   },
   submitBtnText: {
     color: '#fff',

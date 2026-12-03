@@ -80,31 +80,87 @@ export default {
     }
 
     if (url.pathname === "/random" && request.method === "GET") {
-      try {
-        // Pick a random date between Jan 1, 2020 and Dec 31, 2045
+      const minLenParam = url.searchParams.get("minLength");
+      const maxLenParam = url.searchParams.get("maxLength");
+      const minLength = minLenParam ? parseInt(minLenParam, 10) : NaN;
+      const maxLength = maxLenParam ? parseInt(maxLenParam, 10) : NaN;
+      const hasLengthFilter = Number.isFinite(minLength) || Number.isFinite(maxLength);
+
+      const matchesBounds = (word: string): boolean => {
+        if (Number.isFinite(minLength) && word.length < minLength) return false;
+        if (Number.isFinite(maxLength) && word.length > maxLength) return false;
+        return true;
+      };
+
+      const pickRandomDateString = () => {
         const start = new Date(2020, 0, 1).getTime();
         const end = new Date(2045, 11, 31).getTime();
         const randomTimestamp = start + Math.random() * (end - start);
         const randomDate = new Date(randomTimestamp);
-        
+
         const yyyy = randomDate.getUTCFullYear();
         const mm = String(randomDate.getUTCMonth() + 1).padStart(2, '0');
         const dd = String(randomDate.getUTCDate()).padStart(2, '0');
-        const dateString = `${yyyy}-${mm}-${dd}`;
+        return `${yyyy}-${mm}-${dd}`;
+      };
 
+      const fetchCandidateWord = async (): Promise<string> => {
+        const dateString = pickRandomDateString();
         const res = await fetch(`https://wordfrogwordoftheday.superjeffc.com/getword?date=${dateString}`);
         if (!res.ok) {
           throw new Error("Failed to fetch word from daily API");
         }
-        
         const json = await res.json() as { word: string };
-        return new Response(JSON.stringify({ word: json.word.toUpperCase() }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" }
-        });
+        return json.word.toUpperCase();
+      };
+
+      const fallbacks = [
+        "FROG", "LEAP", "POND", "TOAD", "WATER", "GREEN", "JUMP", "CROAK",
+        "GARDEN", "PLANET", "MEADOW", "RIPPLE", "STREAM", "SPRING",
+        "TADPOLE", "LILYPAD", "AMPHIBIAN", "MARSHLAND", "DRAGONFLY", "WATERFALL",
+      ];
+
+      try {
+        if (!hasLengthFilter) {
+          const word = await fetchCandidateWord();
+          return new Response(JSON.stringify({ word }), {
+            headers: { ...corsHeaders, "Content-Type": "application/json" }
+          });
+        }
+
+        const attempts = await Promise.allSettled(
+          Array.from({ length: 6 }, () => fetchCandidateWord())
+        );
+        const candidates = attempts
+          .filter((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled")
+          .map((r) => r.value);
+
+        const matched = candidates.find(matchesBounds);
+        if (matched) {
+          return new Response(JSON.stringify({ word: matched }), {
+            headers: { ...corsHeaders, "Content-Type": "application/json" }
+          });
+        }
+
+        const filteredFallbacks = fallbacks.filter(matchesBounds);
+        if (filteredFallbacks.length > 0) {
+          const fallbackWord = filteredFallbacks[Math.floor(Math.random() * filteredFallbacks.length)];
+          return new Response(JSON.stringify({ word: fallbackWord }), {
+            headers: { ...corsHeaders, "Content-Type": "application/json" }
+          });
+        }
+
+        if (candidates.length > 0) {
+          return new Response(JSON.stringify({ word: candidates[0] }), {
+            headers: { ...corsHeaders, "Content-Type": "application/json" }
+          });
+        }
+
+        throw new Error("Failed to fetch filtered random word");
       } catch (err) {
-        // Fallback word if fetch fails
-        const fallbacks = ["FROG", "LEAP", "POND", "TOAD", "WATER", "GREEN", "JUMP", "CROAK"];
-        const fallbackWord = fallbacks[Math.floor(Math.random() * fallbacks.length)];
+        const filteredFallbacks = hasLengthFilter ? fallbacks.filter(matchesBounds) : fallbacks.slice(0, 8);
+        const pool = filteredFallbacks.length > 0 ? filteredFallbacks : fallbacks.slice(0, 8);
+        const fallbackWord = pool[Math.floor(Math.random() * pool.length)];
         return new Response(JSON.stringify({ word: fallbackWord, error: "Failed to fetch random date word, using fallback" }), {
           headers: { ...corsHeaders, "Content-Type": "application/json" }
         });

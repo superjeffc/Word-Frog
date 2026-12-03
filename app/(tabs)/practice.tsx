@@ -1,23 +1,27 @@
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Animated,
-  Image,
   Linking,
-  Modal,
   Platform,
   ScrollView,
   Share,
-  StyleSheet, Text,
-  TextInput,
+  StyleSheet,
+  Text,
   TouchableOpacity,
   View,
-  useWindowDimensions
 } from 'react-native';
+
+import { ConfirmModal } from '@/components/game/confirm-modal';
+import { GameHeader } from '@/components/game/game-header';
+import { GameKeyboard } from '@/components/game/game-keyboard';
+import { NameModal } from '@/components/game/name-modal';
+import { RulesModal } from '@/components/game/rules-modal';
+import { ScoreBreakdown } from '@/components/game/score-breakdown';
+import { ToastBanner, type ToastMessage, type ToastTone } from '@/components/game/toast';
+import { UsedWordsBar } from '@/components/game/used-words-bar';
+import { WordBoard } from '@/components/game/word-board';
 import { SeoHead } from '@/components/seo-head';
 import { StatusMessage, type MessageTone } from '@/components/status-message';
 import { AppIcon } from '@/components/ui/app-icon';
@@ -28,6 +32,20 @@ import {
   type WordRequestResult,
 } from '@/constants/dictionary-api';
 import {
+  loadPracticeStats,
+  recordPracticeResult,
+  type PracticeStats,
+} from '@/constants/game-storage';
+import {
+  buildShareText,
+  calculateScoreDetails,
+  formatElapsedTime,
+  matchesLengthFilter,
+  WORD_LENGTH_FILTERS,
+  type WordLengthFilter,
+} from '@/constants/game-utils';
+import { hapticError, hapticHop, hapticWin } from '@/constants/haptics';
+import {
   clearActivePlayerName,
   getActivePlayerName,
   getCleanName,
@@ -35,171 +53,165 @@ import {
   saveActivePlayerName,
 } from '@/constants/player-identity';
 import { ROUTE_SEO } from '@/constants/seo';
-import { KEYBOARD_ROWS } from '../../constants/keyboard';
+import { MAX_CONTENT_WIDTH } from '@/constants/theme';
+import { useAppTheme } from '@/hooks/theme-context';
+import { useSafeInsets } from '@/hooks/use-safe-insets';
 
 const PRACTICE_SEO = <SeoHead {...ROUTE_SEO.practice} />;
 
-export const getRandomWord = async () => {
-  const API_URL = `${DICTIONARY_API_BASE_URL}/random`;
+const FALLBACK_WORDS_BY_FILTER: Record<WordLengthFilter, string[]> = {
+  any: ['FROG', 'LEAP', 'POND', 'TOAD', 'WATER', 'GREEN', 'JUMP', 'CROAK'],
+  short: ['FROG', 'LEAP', 'POND', 'TOAD', 'WATER', 'GREEN', 'JUMP', 'CROAK'],
+  medium: ['GARDEN', 'PLANET', 'MEADOW', 'RIPPLE', 'STREAM', 'SPRING', 'TADPOLE', 'LILYPAD'],
+  long: ['AMPHIBIAN', 'MARSHLAND', 'DRAGONFLY', 'WATERFALL', 'MOONLIGHT', 'SUNFLOWER'],
+};
+
+export const getRandomWord = async (filter: WordLengthFilter = 'any') => {
+  const filterConfig = WORD_LENGTH_FILTERS.find((f) => f.key === filter);
+  const params = new URLSearchParams();
+  if (filterConfig?.minLength !== undefined) {
+    params.set('minLength', String(filterConfig.minLength));
+  }
+  if (filterConfig?.maxLength !== undefined) {
+    params.set('maxLength', String(filterConfig.maxLength));
+  }
+  const query = params.toString();
+  const API_URL = query
+    ? `${DICTIONARY_API_BASE_URL}/random?${query}`
+    : `${DICTIONARY_API_BASE_URL}/random`;
+
   try {
     const response = await fetch(API_URL);
     if (!response.ok) {
       throw new Error(`Server responded with status: ${response.status}`);
     }
     const json = await response.json();
-    return json.word.toUpperCase();
+    const word = String(json.word || '').toUpperCase();
+    if (word && (filter === 'any' || matchesLengthFilter(word, filter))) {
+      return word;
+    }
+    // If worker didn't honor length filter yet, pick from length-appropriate fallbacks
+    if (filter !== 'any') {
+      const pool = FALLBACK_WORDS_BY_FILTER[filter];
+      return pool[Math.floor(Math.random() * pool.length)];
+    }
+    return word;
   } catch (error) {
-    console.error("Error fetching random word:", error);
-    // Fallback in case of server failure
-    const fallbacks = ["FROG", "LEAP", "POND", "TOAD", "WATER", "GREEN", "JUMP", "CROAK"];
+    console.error('Error fetching random word:', error);
+    const fallbacks = FALLBACK_WORDS_BY_FILTER[filter] || FALLBACK_WORDS_BY_FILTER.any;
     return fallbacks[Math.floor(Math.random() * fallbacks.length)];
   }
 };
 
 export default function PracticeScreen() {
-  const { width } = useWindowDimensions();
+  const { palette } = useAppTheme();
+  const insets = useSafeInsets();
 
-  const [TARGET_WORD, setTargetWord] = useState("");
+  const [TARGET_WORD, setTargetWord] = useState('');
   const [appIsReady, setAppIsReady] = useState(false);
   const [isValidating, setIsValidating] = useState(false);
-  const [revealedPrefix, setRevealedPrefix] = useState("");
+  const [revealedPrefix, setRevealedPrefix] = useState('');
+  const [revealedBeforeWin, setRevealedBeforeWin] = useState(1);
   const [userInput, setUserInput] = useState('');
   const [usedWords, setUsedWords] = useState<string[]>([]);
   const [turnCount, setTurnCount] = useState(0);
   const [endTime, setEndTime] = useState<Date | null>(null);
-  const [message, setMessage] = useState("");
-  const [messageTone, setMessageTone] = useState<MessageTone>("neutral");
+  const [message, setMessage] = useState('');
+  const [messageTone, setMessageTone] = useState<MessageTone>('neutral');
   const [isGameOver, setIsGameOver] = useState(false);
+  const [wasSkipped, setWasSkipped] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [startTime, setStartTime] = useState<Date | null>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [hintCount, setHintCount] = useState(0);
   const [hintedLettersCount, setHintedLettersCount] = useState(0);
-  const [savedName, setSavedName] = useState("");
+  const [savedName, setSavedName] = useState('');
   const [showNameModal, setShowNameModal] = useState(false);
-  const [tempName, setTempName] = useState("");
   const [rejectedWord, setRejectedWord] = useState<string | null>(null);
   const [requestedWords, setRequestedWords] = useState<string[]>([]);
   const [showWordRequestModal, setShowWordRequestModal] = useState(false);
+  const [lengthFilter, setLengthFilter] = useState<WordLengthFilter>('any');
+  const [practiceStats, setPracticeStats] = useState<PracticeStats>({
+    currentStreak: 0,
+    bestStreak: 0,
+    totalSolved: 0,
+  });
+  const [shakeTrigger, setShakeTrigger] = useState(0);
+  const [roundResetKey, setRoundResetKey] = useState(0);
+  const [copiedRecently, setCopiedRecently] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    icon?: 'lightbulb' | 'skip-forward' | 'user' | 'alert-triangle';
+    onConfirm: () => void;
+  } | null>(null);
 
-  // Load a random word on mount
-  useEffect(() => {
-    let isMounted = true;
+  const isMountedRef = useRef(true);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    getRandomWord().then(async (word) => {
-      if (isMounted && word) {
-        setTargetWord(word);
-        setRevealedPrefix(word[0]);
-        setMessage(`${word.length} letters. Starts with "${word[0]}"`);
-        setMessageTone("neutral");
-        
-        // If the user already has a saved name, they won't see the rules modal.
-        // Start the game timer immediately once the word is ready.
-        const saved = await getActivePlayerName();
-        if (saved) {
-          const now = new Date();
-          setStartTime(now);
-          setCurrentTime(now);
-        }
-        
-        setAppIsReady(true);
-      }
-    }).catch(err => {
-      setAppIsReady(true);
-    });
-
-    return () => { isMounted = false; };
+  const showToast = useCallback((text: string, tone: ToastTone = 'info') => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), text, tone });
+    toastTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) setToast(null);
+    }, 2800);
   }, []);
 
-  const AVAILABLE_WIDTH = width - 40;
-  const TILE_SPACE = TARGET_WORD ? AVAILABLE_WIDTH / TARGET_WORD.length : 40;
-  const DYNAMIC_TILE_SIZE = Math.min(43, TILE_SPACE);
-  const BOX_SIZE = DYNAMIC_TILE_SIZE - 8;
-  const DYNAMIC_FONT_SIZE = BOX_SIZE * 0.6;
-
-  const notify = (title: string, message: string) => {
-    if (Platform.OS === 'web') {
-      alert(`${title}\n\n${message}`);
-    } else {
-      Alert.alert(title, message);
-    }
-  };
-
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
 
-    if (startTime && !isGameOver) {
-      interval = setInterval(() => {
-        setCurrentTime(new Date());
-      }, 1000);
-    }
+  // Load initial random word, saved name, and practice stats
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([getRandomWord('any'), getActivePlayerName(), loadPracticeStats()])
+      .then(([word, saved, pStats]) => {
+        if (!active) return;
+        setPracticeStats(pStats);
+        if (saved) {
+          setSavedName(saved);
+        } else {
+          setShowRules(true);
+        }
+        if (word) {
+          setTargetWord(word);
+          setRevealedPrefix(word[0]);
+          setRevealedBeforeWin(1);
+          setMessage(`${word.length} letters. Starts with "${word[0]}"`);
+          setMessageTone('neutral');
+          if (saved) {
+            const now = new Date();
+            setStartTime(now);
+            setCurrentTime(now);
+          }
+        }
+        setAppIsReady(true);
+      })
+      .catch(() => {
+        if (active) setAppIsReady(true);
+      });
 
     return () => {
-      if (interval) clearInterval(interval);
+      active = false;
     };
-  }, [startTime, isGameOver]);
-
-  const handleNotYou = async () => {
-    const proceed = async () => {
-      await clearActivePlayerName();
-      setSavedName("");
-    };
-
-    if (Platform.OS === 'web') {
-      if (window.confirm("Are you sure you want to change your name? This will clear your saved name from this device.")) {
-        await proceed();
-      }
-    } else {
-      Alert.alert(
-        "Change Name",
-        "Are you sure you want to change your name? This will clear your saved name from this device.",
-        [
-          { text: "Cancel", style: "cancel" },
-          { text: "Change", style: "destructive", onPress: proceed }
-        ]
-      );
-    }
-  };
-
-  const handleSetupName = () => {
-    const base = savedName ? getCleanName(savedName) : "";
-    setTempName(base);
-    setShowNameModal(true);
-  };
-
-  const saveName = async () => {
-    const resolved = await resolvePlayerName(tempName);
-    if (!resolved) {
-      notify("Wait!", "Please enter a valid name.");
-      return;
-    }
-
-    await saveActivePlayerName(resolved.finalName);
-    setSavedName(resolved.finalName);
-    setShowNameModal(false);
-  };
-
-  // Load saved name on mount
-  useEffect(() => {
-    const initNameAndRules = async () => {
-      const saved = await getActivePlayerName();
-      if (saved) {
-        setSavedName(saved);
-      } else {
-        setShowRules(true);
-      }
-    };
-    initNameAndRules();
   }, []);
 
-  // Keep displayed player name in sync if changed or cleared on another tab
+  // Sync displayed player name when returning from another tab
   useFocusEffect(
     useCallback(() => {
       let active = true;
       getActivePlayerName().then((saved) => {
-        if (active) {
-          setSavedName(saved);
-        }
+        if (active) setSavedName(saved);
       });
       return () => {
         active = false;
@@ -207,162 +219,100 @@ export default function PracticeScreen() {
     }, [])
   );
 
-  const [frogX] = useState(() => new Animated.Value(0));
-  const [frogY] = useState(() => new Animated.Value(0));
-
-  const jumpFrog = () => {
-    frogY.setValue(0);
-    Animated.sequence([
-      Animated.timing(frogY, {
-        toValue: -30,
-        duration: 150,
-        useNativeDriver: true,
-      }),
-      Animated.timing(frogY, {
-        toValue: 0,
-        duration: 150,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  };
-
+  // Tick timer while active
   useEffect(() => {
-    if (revealedPrefix && revealedPrefix.length > 1) {
-      const nextIndex = revealedPrefix.length - 1;
-      Animated.spring(frogX, {
-        toValue: nextIndex * DYNAMIC_TILE_SIZE,
-        friction: 8,
-        useNativeDriver: true,
-      }).start();
-      jumpFrog();
+    let interval: ReturnType<typeof setInterval> | undefined;
+    if (startTime && !isGameOver) {
+      interval = setInterval(() => {
+        setCurrentTime(new Date());
+      }, 1000);
     }
-  }, [revealedPrefix, DYNAMIC_TILE_SIZE]);
-
-  const getTimeElapsed = () => {
-    if (!startTime) return "0 seconds";
-    const startMs = startTime.getTime();
-    const endMs = (isGameOver && endTime) ? endTime.getTime() : currentTime.getTime();
-    const diff = Math.max(0, Math.floor((endMs - startMs) / 1000));
-    const mins = Math.floor(diff / 60);
-    const secs = diff % 60;
-    return mins === 0 ? `${secs} second(s)` : `${mins}m ${secs.toString().padStart(2, '0')}s`;
-  };
-
-  const confirmedPrefix = TARGET_WORD ? TARGET_WORD.slice(0, revealedPrefix.length + hintedLettersCount) : revealedPrefix;
-
-  const startLeapFrog = () => {
-    const now = new Date();
-    setShowRules(false);
-    setStartTime(now);
-    setCurrentTime(now);
-  };
-
-  const calculateScore = (finalTurnCount = turnCount, finalHintCount = hintCount, finalEndTime: Date | null = endTime) => {
-    const start = startTime || new Date();
-    const end = finalEndTime || endTime || new Date();
-    const seconds = Math.max(0, (end.getTime() - start.getTime()) / 1000);
-    const maxGuesses = TARGET_WORD.length || 1;
-
-    const turnScore = Math.max(0, maxGuesses - finalTurnCount) * 100;
-    const timeBonus = 10 / (1 + Math.log10(seconds + 1));
-    let finalScore = turnScore + timeBonus;
-
-    if (finalHintCount > 0) {
-      const basePenalty = (maxGuesses * 100) + 100;
-      const perHintPenalty = finalHintCount * 50;
-      finalScore = finalScore - basePenalty - perHintPenalty;
-    }
-
-    return finalScore.toFixed(4);
-  };
-
-  const handleGetHint = () => {
-    if (isGameOver) return;
-
-    const nextIndex = revealedPrefix.length + hintedLettersCount;
-    if (nextIndex >= TARGET_WORD.length) {
-      notify("Already Completed", "All letters have been revealed!");
-      return;
-    }
-
-    const nextLetter = TARGET_WORD[nextIndex];
-
-    const performGetHint = () => {
-      setHintCount(prev => prev + 1);
-      setHintedLettersCount(prev => prev + 1);
-      setUserInput('');
-      setRejectedWord(null);
-      setMessage(`Hint: The next letter is "${nextLetter}"`);
-      setMessageTone("hint");
+    return () => {
+      if (interval) clearInterval(interval);
     };
+  }, [startTime, isGameOver]);
 
-    if (Platform.OS === 'web') {
-      const confirm = window.confirm(
-        "Use a Hint?\n\nThis will reveal the next letter but will apply a final score penalty so that you'll rank below players who didn't use hints. Continue?"
-      );
-      if (confirm) {
-        performGetHint();
-      }
-    } else {
-      Alert.alert(
-        "Use a Hint?",
-        "This will reveal the next letter but will apply a final score penalty so that you'll rank below players who didn't use hints. Continue?",
-        [
-          { text: "Cancel", style: "cancel" },
-          { text: "Yes, get hint", onPress: performGetHint }
-        ]
-      );
+  const handleNotYou = () => {
+    setConfirmModal({
+      title: 'Change Name',
+      message: 'Clear your saved player name from this device?',
+      confirmLabel: 'Change',
+      destructive: true,
+      icon: 'user',
+      onConfirm: async () => {
+        setConfirmModal(null);
+        await clearActivePlayerName();
+        setSavedName('');
+      },
+    });
+  };
+
+  const handleSaveName = async (rawName: string): Promise<string | null> => {
+    const resolved = await resolvePlayerName(rawName);
+    if (!resolved) {
+      return 'Please enter a valid name.';
+    }
+    await saveActivePlayerName(resolved.finalName);
+    setSavedName(resolved.finalName);
+    setShowNameModal(false);
+    return null;
+  };
+
+  const handleCloseRules = () => {
+    setShowRules(false);
+    if (!startTime && !isGameOver) {
+      const now = new Date();
+      setStartTime(now);
+      setCurrentTime(now);
     }
   };
 
-  const getStatsString = () => {
-    const hintsUsedStr = hintCount > 0 ? `Hints used: ${hintCount}\n` : '';
-    return (
-      `#WordFrog Practice\n` +
-      `Turns: ${turnCount}\n` +
-      hintsUsedStr +
-      `Time: ${getTimeElapsed()}\n` +
-      `Score: ${calculateScore()}\n\n` +
-      `Play at wordfrog.superjeffc.com`
-    );
+  const confirmedPrefix = TARGET_WORD
+    ? TARGET_WORD.slice(0, revealedPrefix.length + hintedLettersCount)
+    : revealedPrefix;
+
+  const getElapsedSeconds = (finalEndTime: Date | null = endTime): number => {
+    if (!startTime) return 0;
+    const endMs =
+      isGameOver && finalEndTime ? finalEndTime.getTime() : currentTime.getTime();
+    return Math.max(0, (endMs - startTime.getTime()) / 1000);
   };
 
-  const copyToClipboard = async () => {
-    await Clipboard.setStringAsync(getStatsString());
-    notify("Copied!", "Your score has been copied to the clipboard.");
+  const getScoreInfo = (
+    finalTurnCount = turnCount,
+    finalHintCount = hintCount,
+    finalEndTime: Date | null = endTime
+  ) => {
+    const seconds = getElapsedSeconds(finalEndTime);
+    return calculateScoreDetails(TARGET_WORD.length || 1, finalTurnCount, finalHintCount, seconds);
   };
 
-  const handleShare = async () => {
-    try {
-      await Share.share({ message: getStatsString() });
-    } catch (e) {
-      copyToClipboard();
-    }
-  };
-
-  const handlePlayAgain = async () => {
+  const startNewRound = async (filterOverride?: WordLengthFilter) => {
+    const activeFilter = filterOverride ?? lengthFilter;
     setAppIsReady(false);
     setUserInput('');
     setUsedWords([]);
     setTurnCount(0);
     setEndTime(null);
     setIsGameOver(false);
+    setWasSkipped(false);
     setStartTime(null);
     setHintCount(0);
     setHintedLettersCount(0);
     setRejectedWord(null);
     setShowWordRequestModal(false);
+    setCopiedRecently(false);
+    setRoundResetKey((prev) => prev + 1);
 
-    // Reset animated values
-    frogX.setValue(0);
-    frogY.setValue(0);
+    const word = await getRandomWord(activeFilter);
+    if (!isMountedRef.current) return;
 
-    const word = await getRandomWord();
     if (word) {
       setTargetWord(word);
       setRevealedPrefix(word[0]);
+      setRevealedBeforeWin(1);
       setMessage(`${word.length} letters. Starts with "${word[0]}"`);
-      setMessageTone("neutral");
+      setMessageTone('neutral');
       const now = new Date();
       setStartTime(now);
       setCurrentTime(now);
@@ -370,28 +320,131 @@ export default function PracticeScreen() {
     setAppIsReady(true);
   };
 
-  async function handleSubmit() {
-    if (isGameOver || isValidating) return;
-    const effectiveInput = userInput.startsWith(confirmedPrefix) ? userInput : (confirmedPrefix + userInput);
-    const guess = effectiveInput.trim().toUpperCase();
+  const handleSelectLengthFilter = (nextFilter: WordLengthFilter) => {
+    if (nextFilter === lengthFilter) return;
+    setLengthFilter(nextFilter);
+    startNewRound(nextFilter);
+  };
 
-    if (!guess) {
+  const handleGetHint = () => {
+    if (isGameOver) return;
+
+    const nextIndex = revealedPrefix.length + hintedLettersCount;
+    if (nextIndex >= TARGET_WORD.length) {
+      showToast('All letters are already revealed!', 'info');
       return;
     }
+
+    const nextLetter = TARGET_WORD[nextIndex];
+
+    setConfirmModal({
+      title: 'Use a Hint?',
+      message: 'Reveal the next letter immediately? This adds a hint penalty to your practice score.',
+      confirmLabel: 'Get Hint',
+      icon: 'lightbulb',
+      onConfirm: () => {
+        setConfirmModal(null);
+        hapticHop();
+        setHintCount((prev) => prev + 1);
+        setHintedLettersCount((prev) => prev + 1);
+        setUserInput('');
+        setRejectedWord(null);
+        setMessage(`Hint: The next letter is "${nextLetter}"`);
+        setMessageTone('hint');
+      },
+    });
+  };
+
+  const handleSkipWord = () => {
+    if (isGameOver || !TARGET_WORD) return;
+
+    setConfirmModal({
+      title: 'Skip & Reveal Word?',
+      message:
+        'This reveals the secret word and resets your current practice streak so you can jump to a fresh word.',
+      confirmLabel: 'Reveal Word',
+      destructive: true,
+      icon: 'skip-forward',
+      onConfirm: async () => {
+        setConfirmModal(null);
+        const now = new Date();
+        setRevealedPrefix(TARGET_WORD);
+        setHintedLettersCount(0);
+        setEndTime(now);
+        setIsGameOver(true);
+        setWasSkipped(true);
+        setRejectedWord(null);
+        setMessage(`The word was "${TARGET_WORD}".`);
+        setMessageTone('info');
+
+        const updatedStats = await recordPracticeResult(false);
+        if (isMountedRef.current) {
+          setPracticeStats(updatedStats);
+        }
+      },
+    });
+  };
+
+  const getShareString = () => {
+    const scoreInfo = getScoreInfo();
+    return buildShareText({
+      mode: 'practice',
+      wordLength: TARGET_WORD.length || 1,
+      revealedBeforeWin,
+      turnCount,
+      hintCount,
+      elapsedSeconds: Math.floor(getElapsedSeconds()),
+      scoreDisplay: scoreInfo.scoreDisplay,
+    });
+  };
+
+  const copyScore = async (text: string) => {
+    await Clipboard.setStringAsync(text);
+    setCopiedRecently(true);
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) setCopiedRecently(false);
+    }, 2200);
+    showToast('Practice score copied to clipboard!', 'success');
+  };
+
+  const handleShare = async () => {
+    const shareText = getShareString();
+    if (Platform.OS === 'web') {
+      await copyScore(shareText);
+      return;
+    }
+    try {
+      await Share.share({ message: shareText });
+    } catch {
+      await copyScore(shareText);
+    }
+  };
+
+  async function handleSubmit() {
+    if (isGameOver || isValidating || !TARGET_WORD) return;
+    const effectiveInput = userInput.startsWith(confirmedPrefix)
+      ? userInput
+      : confirmedPrefix + userInput;
+    const guess = effectiveInput.trim().toUpperCase();
+
+    if (!guess) return;
 
     setRejectedWord(null);
 
     if (usedWords.includes(guess)) {
+      hapticError();
+      setShakeTrigger((prev) => prev + 1);
       setMessage(`You already used "${guess}".`);
-      setMessageTone("error");
-      setUserInput('');
+      setMessageTone('error');
       return;
     }
 
     if (!guess.startsWith(revealedPrefix)) {
+      hapticError();
+      setShakeTrigger((prev) => prev + 1);
       setMessage(`Must start with "${revealedPrefix}".`);
-      setMessageTone("error");
-      setUserInput('');
+      setMessageTone('error');
       return;
     }
 
@@ -399,54 +452,68 @@ export default function PracticeScreen() {
     if (guess !== TARGET_WORD) {
       try {
         const response = await fetch(`${DICTIONARY_API_BASE_URL}/validate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ word: guess })
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ word: guess }),
         });
-        
+
         if (!response.ok) {
-          throw new Error("Validation request failed");
+          throw new Error('Validation request failed');
         }
-        
+
         const data = await response.json();
+        if (!isMountedRef.current) return;
         if (!data.valid) {
+          hapticError();
+          setShakeTrigger((prev) => prev + 1);
           setMessage(`"${guess}" isn't in our dictionary.`);
-          setMessageTone("error");
+          setMessageTone('error');
           if (isRequestableWord(guess)) {
             setRejectedWord(guess);
           }
-          setUserInput('');
           setIsValidating(false);
           return;
         }
       } catch (error) {
-        console.error("Failed to validate word:", error);
-        setMessage("Connection error. Could not verify word.");
-        setMessageTone("warning");
+        if (!isMountedRef.current) return;
+        console.error('Failed to validate word:', error);
+        hapticError();
+        setMessage('Connection error. Could not verify word.');
+        setMessageTone('warning');
         setIsValidating(false);
         return;
       }
     }
     setIsValidating(false);
 
-    setTurnCount(prev => prev + 1);
-    setUsedWords(prev => [guess, ...prev]);
+    setTurnCount((prev) => prev + 1);
+    setUsedWords((prev) => [guess, ...prev]);
 
     if (guess === TARGET_WORD) {
       const now = new Date();
+      hapticWin();
+      setRevealedBeforeWin(revealedPrefix.length);
       setRevealedPrefix(TARGET_WORD);
       setEndTime(now);
       setIsGameOver(true);
+      setWasSkipped(false);
       setHintedLettersCount(0);
 
-      setMessage("BULLSEYE!\n\nYou solved the practice word!");
-      setMessageTone("win");
+      setMessage('BULLSEYE!\n\nYou solved the practice word!');
+      setMessageTone('win');
+
+      const updatedStats = await recordPracticeResult(true);
+      if (isMountedRef.current) {
+        setPracticeStats(updatedStats);
+      }
       return;
     }
 
     if (revealedPrefix.length === TARGET_WORD.length - 1) {
+      hapticError();
+      setShakeTrigger((prev) => prev + 1);
       setMessage(`"${guess}" is not the secret word.`);
-      setMessageTone("error");
+      setMessageTone('error');
       setUserInput('');
       return;
     }
@@ -455,22 +522,23 @@ export default function PracticeScreen() {
     const nextLetter = TARGET_WORD[nextIndex];
     const newPrefix = revealedPrefix + nextLetter;
 
+    hapticHop();
     setRevealedPrefix(newPrefix);
     setUserInput('');
-    setHintedLettersCount(prev => Math.max(0, prev - 1));
+    setHintedLettersCount((prev) => Math.max(0, prev - 1));
 
     setMessage(`Nice! Next letter: ${nextLetter}`);
-    setMessageTone("success");
-  };
+    setMessageTone('success');
+  }
 
   const handleKeyPress = (key: string) => {
-    if (isGameOver) return;
+    if (isGameOver || isValidating) return;
 
     if (key === 'ENTER') {
       handleSubmit();
     } else if (key === '⌫') {
       setUserInput((prev) => {
-        let current = prev.startsWith(confirmedPrefix) ? prev : confirmedPrefix + prev;
+        const current = prev.startsWith(confirmedPrefix) ? prev : confirmedPrefix + prev;
         if (current.length <= confirmedPrefix.length) {
           return current;
         }
@@ -478,7 +546,7 @@ export default function PracticeScreen() {
       });
     } else {
       setUserInput((prev) => {
-        let current = prev.startsWith(confirmedPrefix) ? prev : confirmedPrefix + prev;
+        const current = prev.startsWith(confirmedPrefix) ? prev : confirmedPrefix + prev;
         if (current.length >= TARGET_WORD.length) {
           return current;
         }
@@ -488,29 +556,49 @@ export default function PracticeScreen() {
   };
 
   const handleWordRequestCompleted = (
-    result: Extract<WordRequestResult, { status: 'submitted' | 'already_requested' | 'already_in_dictionary' }>
+    result: Extract<
+      WordRequestResult,
+      { status: 'submitted' | 'already_requested' | 'already_in_dictionary' }
+    >
   ) => {
     setShowWordRequestModal(false);
-    setRequestedWords(prev => (prev.includes(result.word) ? prev : [...prev, result.word]));
+    setRequestedWords((prev) => (prev.includes(result.word) ? prev : [...prev, result.word]));
     setRejectedWord(null);
     if (result.status === 'submitted') {
       setMessage(`Submitted "${result.word}" for dictionary review.`);
-      setMessageTone("success");
+      setMessageTone('success');
     } else if (result.status === 'already_requested') {
       setMessage(`"${result.word}" has already been requested for review.`);
-      setMessageTone("info");
+      setMessageTone('info');
     } else {
       setMessage(`"${result.word}" is already in the dictionary.`);
-      setMessageTone("success");
+      setMessageTone('success');
     }
   };
 
+  // Web physical keyboard listener (respects Cmd/Ctrl/Alt browser shortcuts)
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
+    if (
+      Platform.OS !== 'web' ||
+      typeof window === 'undefined' ||
+      typeof window.addEventListener !== 'function'
+    ) {
+      return;
+    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isGameOver || showWordRequestModal || showNameModal || showRules) return;
-      const activeTag = document.activeElement?.tagName;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        isGameOver ||
+        showWordRequestModal ||
+        showNameModal ||
+        showRules ||
+        confirmModal !== null
+      ) {
+        return;
+      }
+      const activeTag =
+        typeof document !== 'undefined' ? document.activeElement?.tagName : undefined;
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
 
       if (e.key === 'Enter') {
@@ -527,328 +615,303 @@ export default function PracticeScreen() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isGameOver, showWordRequestModal, showNameModal, showRules, userInput, revealedPrefix, hintedLettersCount, TARGET_WORD]);
+  });
 
   const openDefinition = () => {
+    if (!TARGET_WORD) return;
     const url = `https://www.google.com/search?q=define+${TARGET_WORD.toLowerCase()}`;
-    Linking.canOpenURL(url).then(supported => {
+    Linking.canOpenURL(url).then((supported) => {
       if (supported) {
         Linking.openURL(url);
       } else {
-        notify("Error", "Could not open definition");
+        showToast('Could not open definition link.', 'error');
       }
     });
   };
 
   if (!appIsReady) {
     return (
-      <View style={styles.loadingContainer}>
+      <View
+        style={[
+          styles.loadingContainer,
+          { backgroundColor: palette.pageBg, paddingTop: insets.top },
+        ]}
+      >
         {PRACTICE_SEO}
-        <ActivityIndicator size="large" color="#2e7d32" />
-        <Text style={styles.loadingText}>Loading random word...</Text>
+        <ActivityIndicator size="large" color={palette.accent} />
+        <Text style={[styles.loadingText, { color: palette.accentText }]}>
+          Loading random word...
+        </Text>
       </View>
     );
   }
 
+  const scoreInfo = getScoreInfo();
+  const elapsedSecondsDisplay = Math.floor(getElapsedSeconds());
+
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: palette.pageBg, paddingTop: insets.top },
+      ]}
+    >
       {PRACTICE_SEO}
-      <StatusBar style="dark" />
-      {savedName ? (
-        <View style={styles.welcomeContainer}>
-          <Text style={styles.welcomeText}>
-            Hello, {savedName.split('#')[0]}
-          </Text>
-          <TouchableOpacity onPress={handleNotYou} style={styles.notYouBtn}>
-            <Text style={styles.notYouText}>Not you?</Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <View style={styles.welcomeContainer}>
-          <Text style={styles.welcomeText}>No name set</Text>
-          <TouchableOpacity onPress={handleSetupName} style={styles.notYouBtn}>
-            <Text style={[styles.notYouText, { color: '#2e7d32' }]}>Setup Name</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={styles.header}>
-          <View style={styles.titleRow}>
-            <Text style={styles.title}>PRACTICE FROG</Text>
-          </View>
-          <Text style={styles.stats}>Turn: {isGameOver ? turnCount : turnCount + 1} | {getTimeElapsed()}</Text>
-        </View>
 
-        <View style={styles.gameArea}>
-          <View style={{ width: TARGET_WORD.length * DYNAMIC_TILE_SIZE, position: 'relative' }}>
-            <Animated.View
-              style={[
-                styles.frogContainer,
-                {
-                  width: DYNAMIC_TILE_SIZE,
-                  left: 0,
-                  transform: [
-                    { translateX: frogX },
-                    { translateY: frogY }
-                  ]
-                }
-              ]}
-            >
-              <Image
-                source={require('../../assets/images/frog.webp')}
-                style={{ width: BOX_SIZE, height: BOX_SIZE, resizeMode: 'contain' }}
-              />
-            </Animated.View>
+      <GameHeader
+        savedName={savedName}
+        onOpenRules={() => setShowRules(true)}
+        onSetupName={() => setShowNameModal(true)}
+        onChangeName={handleNotYou}
+      />
 
-            <View style={styles.wordContainer}>
-              {TARGET_WORD.split('').map((letter, index) => {
-                const isRevealed = index < revealedPrefix.length;
-                const isHint = index >= revealedPrefix.length && index < revealedPrefix.length + hintedLettersCount;
-                const isConfirmed = isRevealed || isHint;
-
-                const effectiveInput = userInput.startsWith(confirmedPrefix) ? userInput : (confirmedPrefix + userInput);
-                const typedChar = effectiveInput[index]?.toUpperCase();
-                const isGuess = !isConfirmed && Boolean(typedChar);
-
-                const activeIndex = effectiveInput.length;
-                const isActiveCursor = !isConfirmed && index === activeIndex && !isGameOver;
-
-                const displayChar = isConfirmed ? letter : (typedChar || '');
-
-                return (
-                  <View
-                    key={index}
-                    style={[
-                      styles.letterBox,
-                      {
-                        width: BOX_SIZE,
-                        height: BOX_SIZE * 1.3,
-                        marginHorizontal: 4
-                      },
-                      isRevealed && styles.revealedBox,
-                      isHint && styles.hintBox,
-                      isGuess && styles.guessBox,
-                      isActiveCursor && styles.activeCursorBox,
-                    ]}
-                  >
-                    <Text style={[
-                      styles.letterText,
-                      { fontSize: DYNAMIC_FONT_SIZE },
-                      isHint && styles.hintLetterText,
-                      isGuess && styles.guessLetterText,
-                    ]}>
-                      {displayChar}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.inputArea}>
-          <StatusMessage text={message} tone={messageTone} />
-
-          {!isGameOver && rejectedWord && !requestedWords.includes(rejectedWord) && (
-            <TouchableOpacity
-              style={styles.requestWordBtn}
-              onPress={() => setShowWordRequestModal(true)}
-              activeOpacity={0.7}
-              testID="request-word-inline-btn"
-            >
-              <AppIcon name="plus-circle" size={15} color="#2e7d32" />
-              <Text style={styles.requestWordBtnText}>
-                Request &quot;{rejectedWord}&quot; for dictionary
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.contentColumn}>
+          <View style={styles.header}>
+            <Text style={[styles.title, { color: palette.titleText }]}>PRACTICE FROG</Text>
+            <View style={styles.metaRow}>
+              <Text style={[styles.stats, { color: palette.accentText }]}>
+                Turn: {isGameOver ? turnCount : turnCount + 1} |{' '}
+                {formatElapsedTime(elapsedSecondsDisplay, 'long')}
               </Text>
-            </TouchableOpacity>
-          )}
-
-          {isGameOver ? (
-            <View style={styles.winBox}>
-              <Text style={styles.finalStats}>
-                Your Score: {calculateScore()}
-              </Text>
-
-              {hintCount > 0 && (
-                <View style={styles.hintPenaltyRow}>
-                  <AppIcon name="alert-triangle" size={15} color="#d32f2f" />
-                  <Text style={styles.hintPenaltyText}>
-                    Score includes a penalty for using {hintCount} hint{hintCount > 1 ? 's' : ''}.
+              {practiceStats.currentStreak > 0 ? (
+                <View
+                  style={[
+                    styles.streakPill,
+                    {
+                      backgroundColor: palette.warningBg,
+                      borderColor: palette.warningBorder,
+                    },
+                  ]}
+                >
+                  <AppIcon name="flame" size={13} color={palette.warningColor} />
+                  <Text style={[styles.streakText, { color: palette.warningText }]}>
+                    {practiceStats.currentStreak}
                   </Text>
                 </View>
-              )}
-
-              <TouchableOpacity style={styles.playAgainBtn} onPress={handlePlayAgain}>
-                <Text style={styles.buttonText}>PLAY AGAIN</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.definitionBtn} onPress={openDefinition}>
-                <AppIcon name="book-open" size={17} color="#2e7d32" />
-                <Text style={styles.definitionText}>See Definition</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.shareBtn} onPress={handleShare}>
-                <Text style={styles.buttonText}>SHARE SCORE</Text>
-              </TouchableOpacity>
+              ) : null}
             </View>
-          ) : (
-            <>
-              <View style={styles.customInputDisplay}>
-                <Text style={styles.customInputText}>
-                  {(userInput.startsWith(confirmedPrefix) ? userInput : (confirmedPrefix + userInput)) || "TAP LETTERS..."}
-                </Text>
-              </View>
-
-              <TouchableOpacity
-                style={styles.hintBtn}
-                onPress={handleGetHint}
-                activeOpacity={0.7}
-              >
-                <AppIcon name="lightbulb" size={17} color="#d97706" />
-                <Text style={styles.hintBtnText}>GET HINT</Text>
-              </TouchableOpacity>
-
-              <View style={styles.keyboardContainer}>
-                {KEYBOARD_ROWS.map((row, rowIndex) => (
-                  <View key={rowIndex} style={styles.keyboardRow}>
-                    {row.map((key) => {
-                      const isSpecial = key === 'ENTER' || key === '⌫';
-                      return (
-                        <TouchableOpacity
-                          key={key}
-                          style={[
-                            styles.keyButton,
-                            isSpecial && styles.specialKey
-                          ]}
-                          onPress={() => handleKeyPress(key)}
-                        >
-                          <Text style={[
-                            styles.keyText,
-                            isSpecial && styles.specialKeyText
-                          ]}>
-                            {key}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                ))}
-              </View>
-            </>
-          )}
-        </View>
-
-        {!isGameOver && usedWords.length > 0 && (
-          <View style={styles.historyContainer}>
-            <Text style={styles.historyTitle}>Words Used:</Text>
-            <Text style={styles.historyText}>{usedWords.join(', ')}</Text>
           </View>
-        )}
+
+          {/* Word length filter bar */}
+          <View style={styles.filterRow} accessibilityRole="radiogroup">
+            {WORD_LENGTH_FILTERS.map((item) => {
+              const active = lengthFilter === item.key;
+              return (
+                <TouchableOpacity
+                  key={item.key}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor: active ? palette.accent : palette.surfaceBg,
+                      borderColor: active ? palette.accent : palette.surfaceBorder,
+                    },
+                  ]}
+                  onPress={() => handleSelectLengthFilter(item.key)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`Word length ${item.label}`}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      { color: active ? '#ffffff' : palette.textSecondary },
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <WordBoard
+            targetWord={TARGET_WORD}
+            revealedPrefix={revealedPrefix}
+            hintedLettersCount={hintedLettersCount}
+            userInput={userInput}
+            isGameOver={isGameOver}
+            isWin={isGameOver && !wasSkipped}
+            shakeTrigger={shakeTrigger}
+            resetTrigger={roundResetKey}
+          />
+
+          <View style={styles.inputArea}>
+            <StatusMessage text={message} tone={messageTone} />
+
+            {!isGameOver && rejectedWord && !requestedWords.includes(rejectedWord) ? (
+              <TouchableOpacity
+                style={[
+                  styles.requestWordBtn,
+                  {
+                    backgroundColor: palette.accentSoftBg,
+                    borderColor: palette.accentSoftBorder,
+                  },
+                ]}
+                onPress={() => setShowWordRequestModal(true)}
+                activeOpacity={0.7}
+                testID="request-word-inline-btn"
+                accessibilityRole="button"
+              >
+                <AppIcon name="plus-circle" size={15} color={palette.accent} />
+                <Text style={[styles.requestWordBtnText, { color: palette.accentText }]}>
+                  Request &quot;{rejectedWord}&quot; for dictionary
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {isGameOver ? (
+              <View
+                style={[
+                  styles.winBox,
+                  {
+                    backgroundColor: palette.surfaceBg,
+                    borderColor: palette.accentSoftBorder,
+                  },
+                ]}
+              >
+                {!wasSkipped ? (
+                  <ScoreBreakdown
+                    turnCount={turnCount}
+                    elapsedSeconds={elapsedSecondsDisplay}
+                    scoreDisplay={scoreInfo.scoreDisplay}
+                    hintCount={hintCount}
+                    isDaily={false}
+                  />
+                ) : (
+                  <Text style={[styles.skippedNote, { color: palette.textSecondary }]}>
+                    Round skipped — streak reset. Ready for the next word?
+                  </Text>
+                )}
+
+                <TouchableOpacity
+                  style={[styles.playAgainBtn, { backgroundColor: palette.accent }]}
+                  onPress={() => startNewRound()}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.playAgainBtnText}>PLAY AGAIN</Text>
+                </TouchableOpacity>
+
+                <View style={styles.winActionsRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.secondaryActionBtn,
+                      {
+                        backgroundColor: palette.accentSoftBg,
+                        borderColor: palette.accentSoftBorder,
+                      },
+                    ]}
+                    onPress={openDefinition}
+                    accessibilityRole="button"
+                  >
+                    <AppIcon name="book-open" size={16} color={palette.accent} />
+                    <Text style={[styles.secondaryActionText, { color: palette.accentText }]}>
+                      See Definition
+                    </Text>
+                  </TouchableOpacity>
+
+                  {!wasSkipped ? (
+                    <TouchableOpacity
+                      style={[styles.shareInlineBtn, { backgroundColor: palette.shareBg }]}
+                      onPress={handleShare}
+                      accessibilityRole="button"
+                    >
+                      <AppIcon
+                        name={copiedRecently ? 'check-circle' : 'share'}
+                        size={16}
+                        color={palette.shareText}
+                      />
+                      <Text style={[styles.shareInlineText, { color: palette.shareText }]}>
+                        {copiedRecently ? 'COPIED!' : 'SHARE'}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              </View>
+            ) : (
+              <>
+                <View style={styles.controlsRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.hintBtn,
+                      {
+                        backgroundColor: palette.hintBg,
+                        borderColor: palette.hintBorder,
+                      },
+                    ]}
+                    onPress={handleGetHint}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityLabel="Get a letter hint"
+                  >
+                    <AppIcon name="lightbulb" size={16} color={palette.hintText} />
+                    <Text style={[styles.hintBtnText, { color: palette.hintText }]}>
+                      GET HINT
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.skipBtn,
+                      {
+                        backgroundColor: palette.surfaceBg,
+                        borderColor: palette.surfaceBorder,
+                      },
+                    ]}
+                    onPress={handleSkipWord}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityLabel="Skip and reveal word"
+                    testID="practice-skip-btn"
+                  >
+                    <AppIcon name="skip-forward" size={16} color={palette.textSecondary} />
+                    <Text style={[styles.skipBtnText, { color: palette.textSecondary }]}>
+                      SKIP
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <UsedWordsBar usedWords={usedWords} />
+
+                <GameKeyboard
+                  onKeyPress={handleKeyPress}
+                  isValidating={isValidating}
+                  disabled={isGameOver}
+                />
+              </>
+            )}
+          </View>
+        </View>
       </ScrollView>
 
-      <Modal
-        animationType="slide"
-        transparent={true}
+      <RulesModal
         visible={showRules}
-        onRequestClose={() => setShowRules(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Practice Mode
-              <Image
-                source={require('../../assets/images/froghead.webp')}
-                style={styles.howtoplayFrog}
-              />
-            </Text>
+        mode="practice"
+        hasStarted={Boolean(startTime) || isGameOver}
+        onClose={handleCloseRules}
+      />
 
-            <View style={styles.ruleSection}>
-              <Text style={styles.goalText}>
-                Practice with completely <Text style={styles.bold}>Random Words</Text> of 4 to 8 letters!
-              </Text>
-
-              <Text style={styles.ruleItem}>
-                <Text style={styles.bold}>1. Unlimited Play: </Text>
-                Play as many times as you like. Great for training!
-              </Text>
-
-              <Text style={styles.ruleItem}>
-                <Text style={styles.bold}>2. Normal Rules: </Text>
-                Submit words starting with revealed letters to jump. Hit the target word to win.
-              </Text>
-
-              <View style={styles.ruleWarningRow}>
-                <AppIcon name="alert-triangle" size={15} color="#d32f2f" />
-                <Text style={styles.ruleWarningText}>
-                  Practice scores are not submitted to the leaderboard.
-                </Text>
-              </View>
-
-              <View style={styles.tipBox}>
-                <Text style={styles.tipText}>
-                  <Text style={styles.bold}>Have Fun!</Text> Practice mode is the best place to try new strategies or expand your vocabulary.
-                </Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              style={styles.closeButton}
-              onPress={startLeapFrog}
-            >
-              <Text style={styles.buttonText}>{"START PRACTICING!"}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal
-        animationType="slide"
-        transparent={true}
+      <NameModal
         visible={showNameModal}
-        onRequestClose={() => setShowNameModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Set Your Name
-              <Image
-                source={require('../../assets/images/froghead.webp')}
-                style={styles.howtoplayFrog}
-              />
-            </Text>
+        initialName={savedName ? getCleanName(savedName) : ''}
+        description="Enter your name to personalize your app display."
+        onCancel={() => setShowNameModal(false)}
+        onSave={handleSaveName}
+      />
 
-            <View style={styles.ruleSection}>
-              <Text style={styles.setupDescription}>
-                Enter your name to personalize your app display.
-              </Text>
-              
-              <TextInput
-                style={styles.leaderboardInput}
-                placeholder="Enter Name (max 12 chars)"
-                placeholderTextColor="#999"
-                value={tempName}
-                onChangeText={(val) => setTempName(val.replace(/#/g, ''))}
-                maxLength={12}
-                autoFocus={true}
-                onSubmitEditing={saveName}
-              />
-            </View>
-
-            <View style={styles.setupButtonsRow}>
-              <TouchableOpacity
-                style={[styles.setupBtn, styles.cancelBtn]}
-                onPress={() => setShowNameModal(false)}
-              >
-                <Text style={styles.cancelBtnText}>CANCEL</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.setupBtn, styles.saveBtn]}
-                onPress={saveName}
-              >
-                <Text style={styles.saveBtnText}>SAVE</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <ConfirmModal
+        visible={confirmModal !== null}
+        title={confirmModal?.title ?? ''}
+        message={confirmModal?.message ?? ''}
+        confirmLabel={confirmModal?.confirmLabel ?? 'Confirm'}
+        destructive={confirmModal?.destructive ?? false}
+        icon={confirmModal?.icon ?? 'alert-triangle'}
+        onConfirm={() => confirmModal?.onConfirm()}
+        onCancel={() => setConfirmModal(null)}
+      />
 
       <WordRequestModal
         visible={showWordRequestModal}
@@ -857,413 +920,213 @@ export default function PracticeScreen() {
         onClose={() => setShowWordRequestModal(false)}
         onCompleted={handleWordRequestCompleted}
       />
+
+      <ToastBanner toast={toast} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f1f8e9' },
+  container: {
+    flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 14,
+    fontSize: 16,
+    fontWeight: '600',
+    fontStyle: 'italic',
+  },
   scrollContent: {
     flexGrow: 1,
     alignItems: 'center',
-    justifyContent: 'flex-start',
-    paddingTop: Platform.OS === 'ios' ? 60 : 40,
-    paddingHorizontal: 20
+    paddingHorizontal: 16,
+    paddingBottom: 24,
+  },
+  contentColumn: {
+    width: '100%',
+    maxWidth: MAX_CONTENT_WIDTH,
+    alignItems: 'center',
   },
   header: {
-    marginBottom: 60,
-    alignItems: 'center'
+    marginTop: 8,
+    marginBottom: 10,
+    alignItems: 'center',
   },
-  title: { fontSize: 36, fontWeight: '900', color: '#2e7d32', letterSpacing: -1 },
-  stats: { fontSize: 18, color: '#558b2f', fontWeight: '600' },
-  revealedBox: { backgroundColor: '#4caf50', borderColor: '#1b5e20', marginBottom: 30 },
-  letterText: {
-    fontWeight: 'bold',
-    color: '#fff',
-    textAlign: 'center',
-    includeFontPadding: false,
-    textAlignVertical: 'center',
+  title: {
+    fontSize: Platform.OS === 'android' ? 30 : 34,
+    fontWeight: '900',
+    letterSpacing: -0.8,
   },
-  inputArea: { width: '100%', alignItems: 'center' },
-  messageText: { marginBottom: 15, fontSize: 17, fontWeight: '600', color: '#444', textAlign: 'center', minHeight: 25 },
-  requestWordBtn: {
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#e8f5e9',
-    borderColor: '#66bb6a',
-    borderWidth: 1.5,
-    borderRadius: 20,
-    paddingVertical: 7,
-    paddingHorizontal: 16,
-    marginTop: -6,
-    marginBottom: 14,
+    gap: 8,
+    marginTop: 2,
   },
-  requestWordBtnText: {
-    color: '#2e7d32',
-    fontSize: 13,
+  stats: {
+    fontSize: 15,
     fontWeight: '700',
   },
-  winMessage: { color: '#2e7d32', fontSize: 22 },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
-  winBox: { alignItems: 'center', backgroundColor: '#fff', padding: 25, borderRadius: 24, borderWidth: 2, borderColor: '#4caf50', width: '90%' },
-  finalStats: { fontSize: 18, fontWeight: '700', color: '#2e7d32', marginBottom: 20, textAlign: 'center' },
-  shareBtn: { backgroundColor: '#ffa000', paddingVertical: 15, paddingHorizontal: 45, borderRadius: 30 },
-  playAgainBtn: {
-    backgroundColor: '#2e7d32',
-    paddingVertical: 15,
-    paddingHorizontal: 45,
-    borderRadius: 30,
-    marginBottom: 15,
+  streakPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  streakText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  filterRow: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
+  filterChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  inputArea: {
     width: '100%',
+    alignItems: 'center',
+  },
+  controlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginBottom: 14,
   },
   hintBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    backgroundColor: '#fffbeb',
-    borderColor: '#f59e0b',
-    borderWidth: 2,
-    borderRadius: 25,
-    paddingVertical: 10,
-    paddingHorizontal: 24,
-    marginBottom: 20,
-    shadowColor: '#f59e0b',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
+    gap: 6,
+    borderWidth: 1.5,
+    borderRadius: 999,
+    paddingVertical: 8,
+    paddingHorizontal: 18,
   },
   hintBtnText: {
-    color: '#d97706',
-    fontWeight: 'bold',
-    fontSize: 16,
-    letterSpacing: 0.5,
+    fontWeight: '800',
+    fontSize: 13,
+    letterSpacing: 0.4,
   },
-  hintBox: {
-    backgroundColor: '#fffbeb',
-    borderColor: '#f59e0b',
-    borderStyle: 'dashed',
-    borderWidth: 2.5,
-  },
-  hintLetterText: {
-    color: '#d97706',
-  },
-  guessBox: {
-    backgroundColor: '#e0f2fe',
-    borderColor: '#0284c7',
-    borderWidth: 2.5,
-  },
-  guessLetterText: {
-    color: '#0369a1',
-  },
-  activeCursorBox: {
-    borderColor: '#2e7d32',
-    borderWidth: 2.5,
-    backgroundColor: '#f1f8e9',
-  },
-  hintPenaltyRow: {
+  skipBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    marginBottom: 15,
+    borderWidth: 1.5,
+    borderRadius: 999,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
   },
-  hintPenaltyText: {
-    fontSize: 14,
-    color: '#d32f2f',
-    fontWeight: '600',
-    textAlign: 'center',
-    flexShrink: 1,
+  skipBtnText: {
+    fontWeight: '800',
+    fontSize: 13,
+    letterSpacing: 0.4,
   },
-  ruleWarningRow: {
+  requestWordBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    marginBottom: Platform.OS === 'android' ? 5 : 15,
-  },
-  ruleWarningText: {
-    fontSize: Platform.OS === 'android' ? 12 : 15,
-    color: '#d32f2f',
-    fontWeight: '600',
-    lineHeight: 22,
-    flexShrink: 1,
-  },
-  historyContainer: { marginTop: 30, alignItems: 'center', paddingHorizontal: 20 },
-  historyTitle: { fontSize: 13, fontWeight: 'bold', color: '#558b2f', textTransform: 'uppercase', marginBottom: 4 },
-  historyText: { fontSize: 14, color: '#888', textAlign: 'center', lineHeight: 20 },
-
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalContent: {
-    width: '85%',
-    backgroundColor: '#fff',
+    borderWidth: 1.5,
     borderRadius: 20,
-    padding: 25,
-    alignItems: 'center',
-    elevation: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 16,
+    marginTop: -4,
+    marginBottom: 12,
   },
-  modalTitle: {
-    fontSize: Platform.OS === 'android' ? 20 : 24,
-    fontWeight: 'bold',
-    color: '#2e7d32',
-    marginBottom: 15,
+  requestWordBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
-  closeButton: {
-    backgroundColor: '#2e7d32',
-    paddingVertical: 12,
-    paddingHorizontal: 30,
-    borderRadius: 25,
-    marginTop: 20,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  howtoplayFrog: {
-    width: 40,
-    height: 40,
-    marginLeft: 10,
-    resizeMode: 'contain',
-  },
-  goalText: {
-    fontSize: Platform.OS === 'android' ? 14 : 18,
-    color: '#2e7d32',
-    textAlign: 'center',
-    marginBottom: 20,
-    lineHeight: 24,
-  },
-  ruleSection: {
-    width: '100%',
-    paddingHorizontal: 5,
-  },
-  ruleItem: {
-    fontSize: Platform.OS === 'android' ? 12 : 15,
-    color: '#333',
-    marginBottom: Platform.OS === 'android' ? 5 : 15,
-    lineHeight: 22,
-  },
-  bold: { fontWeight: 'bold' },
-  tipBox: {
-    backgroundColor: '#f1f8e9',
-    padding: 15,
-    borderRadius: 12,
-    borderLeftWidth: 4,
-    borderLeftColor: '#4caf50',
-    marginTop: 5,
-  },
-  tipText: {
-    fontSize: Platform.OS === 'android' ? 12 : 14,
-    color: '#558b2f',
-    lineHeight: 20,
-  },
-
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: '#f1f8e9',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    marginTop: 15,
-    fontSize: 16,
-    color: '#2e7d32',
-    fontWeight: '600',
-    fontStyle: 'italic',
-  },
-
-  gameArea: {
+  winBox: {
     width: '100%',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 20,
-  },
-  frogContainer: {
-    position: 'absolute',
-    top: -35,
-    zIndex: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  wordContainer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-  },
-  letterBox: {
-    borderWidth: 2,
-    borderColor: '#c8e6c9',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 8,
-    backgroundColor: '#fff',
-  },
-
-  definitionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    marginBottom: 20,
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    backgroundColor: '#e8f5e9',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#a5d6a7',
-    width: '100%',
-  },
-  definitionText: {
-    color: '#2e7d32',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-
-  customInputDisplay: {
-    width: '85%',
-    height: 60,
-    backgroundColor: '#fff',
-    borderRadius: 15,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: '#81c784',
-    marginBottom: 20,
-  },
-  customInputText: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#333',
-    letterSpacing: 2,
-  },
-
-  keyboardContainer: {
-    width: '100%',
-    paddingHorizontal: 5,
-    marginBottom: 20,
-  },
-  keyboardRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  keyButton: {
-    backgroundColor: '#fff',
-    borderRadius: 6,
-    marginHorizontal: 3,
-    height: 50,
-    minWidth: Platform.OS === 'android' ? 24 : 32,
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    elevation: 2,
+    padding: 22,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    marginVertical: 10,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.2,
-    shadowRadius: 1,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    elevation: 3,
   },
-  keyText: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#333',
-  },
-  specialKey: {
-    backgroundColor: '#e0e0e0',
-    flex: 1.5,
-  },
-  specialKeyText: {
-    fontSize: Platform.OS === 'android' ? 9 : 14,
-    letterSpacing: Platform.OS === 'android' ? -1 : 0,
-  },
-
-  leaderboardInput: {
-    width: '100%',
-    height: 50,
-    backgroundColor: '#f9f9f9',
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: '#d1fae5',
-    paddingHorizontal: 15,
-    fontSize: 18,
+  skippedNote: {
+    fontSize: 14,
     textAlign: 'center',
-    marginBottom: 10,
-    fontWeight: 'bold',
-  },
-  welcomeContainer: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 40 : 10,
-    right: 12,
-    alignItems: 'flex-end',
-    zIndex: 100,
-    backgroundColor: 'rgba(241, 248, 233, 0.95)',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  welcomeText: {
-    fontSize: 11,
-    fontWeight: 'bold',
-    color: '#2e7d32',
-  },
-  welcomeTag: {
-    fontSize: 10,
-    fontWeight: 'normal',
-    color: '#777',
-  },
-  notYouBtn: {
-    marginTop: 1,
-  },
-  notYouText: {
-    fontSize: 9,
-    color: '#d32f2f',
-    textDecorationLine: 'underline',
+    lineHeight: 20,
+    marginBottom: 16,
     fontWeight: '600',
   },
-  setupDescription: {
-    fontSize: 14,
-    color: '#666',
-    textAlign: 'center',
-    marginBottom: 20,
-    lineHeight: 20,
-  },
-  setupButtonsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  playAgainBtn: {
+    paddingVertical: 13,
+    paddingHorizontal: 28,
+    borderRadius: 999,
+    marginBottom: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
     width: '100%',
-    marginTop: 20,
+  },
+  playAgainBtnText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  winActionsRow: {
+    flexDirection: 'row',
+    width: '100%',
     gap: 10,
   },
-  setupBtn: {
+  secondaryActionBtn: {
     flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    borderWidth: 1.5,
   },
-  cancelBtn: {
-    backgroundColor: '#eceff1',
-    borderWidth: 1,
-    borderColor: '#cfd8dc',
-  },
-  cancelBtnText: {
-    color: '#37474f',
-    fontWeight: 'bold',
+  secondaryActionText: {
     fontSize: 14,
+    fontWeight: '700',
   },
-  saveBtn: {
-    backgroundColor: '#2e7d32',
+  shareInlineBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 14,
   },
-  saveBtnText: {
-    color: '#fff',
-    fontWeight: 'bold',
+  shareInlineText: {
     fontSize: 14,
+    fontWeight: '800',
   },
 });

@@ -11,7 +11,22 @@ export type AppIconName =
   | 'x-circle'
   | 'info'
   | 'plus-circle'
-  | 'refresh';
+  | 'refresh'
+  | 'calendar'
+  | 'sparkles'
+  | 'help-circle'
+  | 'bar-chart'
+  | 'sun'
+  | 'moon'
+  | 'skip-forward'
+  | 'user'
+  | 'share'
+  | 'copy'
+  | 'flame'
+  | 'clock'
+  | 'wifi-off'
+  | 'award'
+  | 'x';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -30,6 +45,21 @@ const IONICON_MAP: Record<AppIconName, React.ComponentProps<typeof Ionicons>['na
   info: 'information-circle-outline',
   'plus-circle': 'add-circle-outline',
   refresh: 'refresh',
+  calendar: 'calendar-outline',
+  sparkles: 'sparkles-outline',
+  'help-circle': 'help-circle-outline',
+  'bar-chart': 'bar-chart-outline',
+  sun: 'sunny-outline',
+  moon: 'moon-outline',
+  'skip-forward': 'play-skip-forward-outline',
+  user: 'person-circle-outline',
+  share: 'share-social-outline',
+  copy: 'copy-outline',
+  flame: 'flame-outline',
+  clock: 'time-outline',
+  'wifi-off': 'cloud-offline-outline',
+  award: 'medal-outline',
+  x: 'close',
 };
 
 export function AppIcon({ name, size = 18, color = '#2e7d32', style }: AppIconProps) {
