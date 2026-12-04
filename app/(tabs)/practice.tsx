@@ -1033,9 +1033,10 @@ const styles = StyleSheet.create({
   gameBody: {
     width: '100%',
     alignItems: 'center',
+    paddingTop: 14,
   },
   gameBodyPlaying: {
-    paddingTop: 18,
+    paddingTop: 14,
   },
   keyboardDock: {
     width: '100%',
@@ -1088,7 +1089,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    marginBottom: 4,
+    marginBottom: 18,
   },
   filterChip: {
     paddingHorizontal: 13,

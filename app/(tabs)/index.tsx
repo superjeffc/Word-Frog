@@ -1868,9 +1868,10 @@ const styles = StyleSheet.create({
   gameBody: {
     width: '100%',
     alignItems: 'center',
+    paddingTop: 10,
   },
   gameBodyPlaying: {
-    paddingTop: 18,
+    paddingTop: 10,
   },
   keyboardDock: {
     width: '100%',

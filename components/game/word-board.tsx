@@ -340,7 +340,7 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 38,
+    marginTop: 56,
     marginBottom: 14,
   },
   confettiLayer: {
