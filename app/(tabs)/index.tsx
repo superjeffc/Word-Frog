@@ -299,6 +299,7 @@ export default function App() {
 
         setLoadError(false);
         loadedDateRef.current = targetDate;
+        setShakeTrigger(0);
         setPuzzleResetKey((prev) => prev + 1);
 
         const canRestoreProgress =

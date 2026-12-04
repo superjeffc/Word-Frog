@@ -318,6 +318,7 @@ export default function PracticeScreen() {
     setRejectedWord(null);
     setShowWordRequestModal(false);
     setCopiedRecently(false);
+    setShakeTrigger(0);
     setRoundResetKey((prev) => prev + 1);
 
     const word = await getRandomWord(activeFilter);

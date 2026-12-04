@@ -52,7 +52,7 @@ export function WordBoard({
   const [popScale] = useState(() => new Animated.Value(1));
   const [confettiProgress] = useState(() => new Animated.Value(0));
   const prevRevealedLenRef = useRef(revealedPrefix.length);
-  const prevTypedLenRef = useRef(0);
+  const prevShakeTriggerRef = useRef(shakeTrigger);
 
   const effectiveWidth = Math.min(width, MAX_CONTENT_WIDTH);
   const availableWidth = Math.max(240, effectiveWidth - 40);
@@ -68,17 +68,22 @@ export function WordBoard({
   const effectiveInput = userInput.startsWith(confirmedPrefix)
     ? userInput
     : confirmedPrefix + userInput;
+  const prevTypedLenRef = useRef(effectiveInput.length);
 
-  // Reset frog cleanly when a new puzzle loads
+  // Reset frog and shake cleanly when a new puzzle loads
   useEffect(() => {
     frogX.stopAnimation();
     frogY.stopAnimation();
+    shakeX.stopAnimation();
     confettiProgress.stopAnimation();
     confettiProgress.setValue(0);
     const initialIndex = Math.max(0, revealedPrefix.length - 1);
     frogX.setValue(initialIndex * dynamicTileSize);
     frogY.setValue(0);
+    shakeX.setValue(0);
     prevRevealedLenRef.current = revealedPrefix.length;
+    prevShakeTriggerRef.current = shakeTrigger;
+    prevTypedLenRef.current = effectiveInput.length;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetTrigger, targetWord]);
 
@@ -134,9 +139,11 @@ export function WordBoard({
     ]).start();
   }, [isWin, confettiProgress, frogY]);
 
-  // Horizontal shake on rejected/duplicate guess
+  // Horizontal shake on rejected/duplicate guess (only when trigger increments after mount)
   useEffect(() => {
-    if (shakeTrigger === 0) return;
+    const incremented = shakeTrigger > prevShakeTriggerRef.current;
+    prevShakeTriggerRef.current = shakeTrigger;
+    if (!incremented) return;
     shakeX.setValue(0);
     Animated.sequence([
       Animated.timing(shakeX, { toValue: -8, duration: 45, useNativeDriver: true }),
