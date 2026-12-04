@@ -84,7 +84,7 @@ export default {
         const [leaderboard, todayStats, totalAllTime, userEntry] = await Promise.all([
           // Query 1: Top 10 uses index idx_leaderboard_date_score (game_date, score DESC)
           env.DB.prepare(`
-            SELECT username, score 
+            SELECT username, score, turns, elapsed_seconds, hints
             FROM leaderboard 
             WHERE game_date = ?
             ORDER BY score DESC 
@@ -104,15 +104,28 @@ export default {
           // Query 4: Optional user entry lookup for rank outside top 10
           requestedUsername
             ? env.DB.prepare(`
-                SELECT username, score
+                SELECT username, score, turns, elapsed_seconds, hints
                 FROM leaderboard
                 WHERE game_date = ? AND LOWER(username) = LOWER(?)
                 LIMIT 1
-              `).bind(clientDate, requestedUsername).first<{ username: string; score: number }>()
+              `).bind(clientDate, requestedUsername).first<{
+                username: string;
+                score: number;
+                turns: number | null;
+                elapsed_seconds: number | null;
+                hints: number | null;
+              }>()
             : Promise.resolve(null),
         ]);
 
-        let userRank: { rank: number; username: string; score: number } | null = null;
+        let userRank: {
+          rank: number;
+          username: string;
+          score: number;
+          turns: number | null;
+          elapsed_seconds: number | null;
+          hints: number | null;
+        } | null = null;
         if (userEntry) {
           const rankRow = await env.DB.prepare(`
             SELECT COUNT(*) + 1 as rank
@@ -124,6 +137,9 @@ export default {
             rank: rankRow?.rank ?? 1,
             username: userEntry.username,
             score: userEntry.score,
+            turns: userEntry.turns ?? null,
+            elapsed_seconds: userEntry.elapsed_seconds ?? null,
+            hints: userEntry.hints ?? null,
           };
         }
 
@@ -156,7 +172,18 @@ export default {
     // 4. POST: Submit a new score
     if (request.method === "POST" && url.pathname === "/submit") {
       try {
-        const { username, score, date, uuid } = await request.json() as any;
+        const { username, score, date, uuid, turns, elapsed_seconds, hints } = await request.json() as any;
+
+        const parseOptionalNonNegativeInt = (val: unknown, max: number): number | null => {
+          if (val === undefined || val === null || val === "") return null;
+          const n = Number(val);
+          if (!Number.isFinite(n) || n < 0 || n > max) return null;
+          return Math.round(n);
+        };
+
+        const cleanTurns = parseOptionalNonNegativeInt(turns, 500);
+        const cleanElapsedSeconds = parseOptionalNonNegativeInt(elapsed_seconds, 86400 * 7);
+        const cleanHints = parseOptionalNonNegativeInt(hints, 50);
 
         // 1. Validation: Clean the name OR validate UUID (allowing # for character tags)
         let cleanName: string;
@@ -184,12 +211,15 @@ export default {
           `).bind(uuid).first<{ id: number; username: string }>();
 
           result = await env.DB.prepare(`
-            INSERT INTO leaderboard (username, score, game_date, uuid) 
-            VALUES (?, ?, ?, ?) 
+            INSERT INTO leaderboard (username, score, game_date, uuid, turns, elapsed_seconds, hints) 
+            VALUES (?, ?, ?, ?, ?, ?, ?) 
             ON CONFLICT(uuid) DO UPDATE SET 
-              username = EXCLUDED.username
+              username = EXCLUDED.username,
+              turns = COALESCE(EXCLUDED.turns, leaderboard.turns),
+              elapsed_seconds = COALESCE(EXCLUDED.elapsed_seconds, leaderboard.elapsed_seconds),
+              hints = COALESCE(EXCLUDED.hints, leaderboard.hints)
             WHERE uuid = EXCLUDED.uuid
-          `).bind(cleanName, score, submissionDate, uuid).run();
+          `).bind(cleanName, score, submissionDate, uuid, cleanTurns, cleanElapsedSeconds, cleanHints).run();
 
           // Only count as a new game completion if this UUID wasn't already recorded
           if (!existing && result.meta.changes > 0) {
@@ -198,10 +228,10 @@ export default {
         } else {
           // Fallback for older clients without UUID
           result = await env.DB.prepare(`
-            INSERT INTO leaderboard (username, score, game_date) 
-            VALUES (?, ?, ?) 
+            INSERT INTO leaderboard (username, score, game_date, turns, elapsed_seconds, hints) 
+            VALUES (?, ?, ?, ?, ?, ?) 
             ON CONFLICT(username, game_date) DO NOTHING
-          `).bind(cleanName, score, submissionDate).run();
+          `).bind(cleanName, score, submissionDate, cleanTurns, cleanElapsedSeconds, cleanHints).run();
 
           if (result.meta.changes > 0) {
             isNewInsert = true;

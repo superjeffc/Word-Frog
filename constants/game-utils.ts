@@ -218,3 +218,90 @@ export function formatDisplayDate(isoDate: string): string {
     return isoDate;
   }
 }
+
+export interface LeaderboardSolveDetails {
+  turnsLabel: string;
+  timeLabel: string;
+  hintsLabel: string;
+  usedHints: boolean;
+  isEstimated: boolean;
+}
+
+/**
+ * Resolves turns, elapsed time, and hints for a leaderboard entry.
+ * Prefers exact stored fields from D1, and falls back to mathematical
+ * reconstruction from score + wordLength for legacy rows.
+ */
+export function resolveLeaderboardSolveDetails(
+  entry: {
+    score: number;
+    turns?: number | null;
+    elapsed_seconds?: number | null;
+    hints?: number | null;
+  },
+  wordLength?: number | null
+): LeaderboardSolveDetails {
+  const hasStoredTurns = typeof entry.turns === 'number' && Number.isFinite(entry.turns);
+  const hasStoredTime =
+    typeof entry.elapsed_seconds === 'number' && Number.isFinite(entry.elapsed_seconds);
+  const hasStoredHints = typeof entry.hints === 'number' && Number.isFinite(entry.hints);
+
+  if (hasStoredTurns && hasStoredTime) {
+    const hints = hasStoredHints ? Math.max(0, Math.round(entry.hints!)) : entry.score < 0 ? 1 : 0;
+    return {
+      turnsLabel: String(Math.max(1, Math.round(entry.turns!))),
+      timeLabel: formatElapsedTime(Math.max(0, Math.round(entry.elapsed_seconds!)), 'short'),
+      hintsLabel: hasStoredHints ? (hints === 0 ? 'None' : String(hints)) : hints > 0 ? 'Used' : 'None',
+      usedHints: hints > 0,
+      isEstimated: false,
+    };
+  }
+
+  // Fallback estimation for legacy rows without stored turns/elapsed_seconds
+  const score = Number.isFinite(entry.score) ? entry.score : 0;
+  const usedHints = hasStoredHints ? entry.hints! > 0 : score < 0;
+
+  let estimatedSeconds: number | null = hasStoredTime ? Math.max(0, Math.round(entry.elapsed_seconds!)) : null;
+  if (estimatedSeconds === null && score !== 0) {
+    const baseStep = score < 0 ? 50 : 100;
+    const timeBonus = score - Math.floor(score / baseStep) * baseStep;
+    if (timeBonus > 0.001 && timeBonus <= 10.001) {
+      const clampedBonus = Math.min(10, timeBonus);
+      const seconds = Math.round(Math.pow(10, 10 / clampedBonus - 1) - 1);
+      if (Number.isFinite(seconds) && seconds >= 0 && seconds <= 86400 * 7) {
+        estimatedSeconds = seconds;
+      }
+    }
+  }
+
+  let turnsLabel = '—';
+  if (hasStoredTurns) {
+    turnsLabel = String(Math.max(1, Math.round(entry.turns!)));
+  } else if (!usedHints && score > 0 && wordLength && wordLength > 0) {
+    const turnScore = Math.floor(score / 100) * 100;
+    if (turnScore >= 100) {
+      const inferredTurns = wordLength - Math.round(turnScore / 100);
+      if (inferredTurns >= 1) {
+        turnsLabel = String(inferredTurns);
+      }
+    } else {
+      turnsLabel = `${wordLength}+`;
+    }
+  }
+
+  const hintsLabel = hasStoredHints
+    ? entry.hints! === 0
+      ? 'None'
+      : String(Math.round(entry.hints!))
+    : usedHints
+    ? 'Used'
+    : 'None';
+
+  return {
+    turnsLabel,
+    timeLabel: estimatedSeconds !== null ? formatElapsedTime(estimatedSeconds, 'short') : '—',
+    hintsLabel,
+    usedHints,
+    isEstimated: true,
+  };
+}

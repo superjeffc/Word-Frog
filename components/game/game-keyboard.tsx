@@ -15,12 +15,14 @@ import { useAppTheme } from '@/hooks/theme-context';
 
 interface GameKeyboardProps {
   onKeyPress: (key: string) => void;
+  onClear?: () => void;
   isValidating?: boolean;
   disabled?: boolean;
 }
 
 export function GameKeyboard({
   onKeyPress,
+  onClear,
   isValidating = false,
   disabled = false,
 }: GameKeyboardProps) {
@@ -32,10 +34,22 @@ export function GameKeyboard({
     onKeyPress(key);
   };
 
+  const handleLongPressBackspace = () => {
+    if (disabled || isValidating || !onClear) return;
+    hapticKeyPress();
+    onClear();
+  };
+
   return (
-    <View style={styles.keyboardContainer}>
+    <View style={styles.keyboardContainer} testID="game-keyboard">
       {KEYBOARD_ROWS.map((row, rowIndex) => (
-        <View key={rowIndex} style={styles.keyboardRow}>
+        <View
+          key={rowIndex}
+          style={[
+            styles.keyboardRow,
+            rowIndex === KEYBOARD_ROWS.length - 1 && styles.keyboardLastRow,
+          ]}
+        >
           {row.map((key) => {
             const isEnter = key === 'ENTER';
             const isBackspace = key === '⌫';
@@ -78,6 +92,7 @@ export function GameKeyboard({
                   (disabled || isValidating) && styles.keyDisabled,
                 ]}
                 onPress={() => handlePress(key)}
+                onLongPress={isBackspace && onClear ? handleLongPressBackspace : undefined}
                 disabled={disabled || isValidating}
                 activeOpacity={0.7}
                 accessibilityRole="button"
@@ -115,12 +130,15 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MAX_CONTENT_WIDTH,
     paddingHorizontal: 4,
-    marginBottom: 14,
+    marginBottom: 0,
   },
   keyboardRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     marginBottom: 7,
+  },
+  keyboardLastRow: {
+    marginBottom: 0,
   },
   keyButton: {
     borderRadius: 8,

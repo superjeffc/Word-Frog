@@ -134,4 +134,34 @@ describe('PracticeScreen UX flows', () => {
     await findByText('The word was "PLANET".');
     expect(getByText('PLAY AGAIN')).toBeTruthy();
   });
+
+  it('clears an incorrect guess via the CLEAR button in practice mode', async () => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/random')) {
+        return { ok: true, json: async () => ({ word: 'planet' }) };
+      }
+      if (url.includes('/validate')) {
+        return { ok: true, json: async () => ({ valid: false }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }) as any;
+
+    const { findByText, getByLabelText, getByTestId, getByText, queryByTestId } = await render(
+      <PracticeScreen />
+    );
+    await findByText('6 letters. Starts with "P"');
+    expect(getByTestId('keyboard-dock')).toBeTruthy();
+    expect(queryByTestId('clear-guess-btn')).toBeNull();
+
+    await fireEvent.press(getByText('Z'));
+    await fireEvent.press(getByText('Q'));
+    await fireEvent.press(getByText('ENTER'));
+    await findByText('"PZQ" isn\'t in our dictionary.');
+
+    await fireEvent.press(getByTestId('clear-guess-btn'));
+    expect(getByLabelText('Letter 1: P, revealed')).toBeTruthy();
+    expect(getByLabelText('Letter 2: blank, active')).toBeTruthy();
+    expect(queryByTestId('clear-guess-btn')).toBeNull();
+  });
 });

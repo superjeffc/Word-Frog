@@ -13,7 +13,10 @@ import {
 
 import { SeoHead } from '@/components/seo-head';
 import { AppIcon } from '@/components/ui/app-icon';
-import { formatDisplayDate } from '@/constants/game-utils';
+import {
+  formatDisplayDate,
+  resolveLeaderboardSolveDetails,
+} from '@/constants/game-utils';
 import {
   getActivePlayerName,
   getCleanName,
@@ -25,16 +28,18 @@ import { useAppTheme } from '@/hooks/theme-context';
 import { useSafeInsets } from '@/hooks/use-safe-insets';
 
 const API_URL = 'https://wordfrogleaderboard.superjeffc.com';
+const WORD_OF_DAY_API_URL = 'https://wordfrogwordoftheday.superjeffc.com';
 
 interface LeaderboardPlayer {
   username: string;
   score: number;
+  turns?: number | null;
+  elapsed_seconds?: number | null;
+  hints?: number | null;
 }
 
-interface UserRankInfo {
+interface UserRankInfo extends LeaderboardPlayer {
   rank: number;
-  username: string;
-  score: number;
 }
 
 interface LeaderboardPayload {
@@ -60,6 +65,8 @@ const LeaderboardScreen = () => {
   const [fetchError, setFetchError] = useState(false);
   const [savedName, setSavedName] = useState('');
   const [showRefreshedText, setShowRefreshedText] = useState(false);
+  const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
+  const [todayWordLength, setTodayWordLength] = useState<number | null>(null);
   const [displayDate, setDisplayDate] = useState(() =>
     formatDisplayDate(new Date().toLocaleDateString('en-CA'))
   );
@@ -67,66 +74,91 @@ const LeaderboardScreen = () => {
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasLoadedRef = useRef(false);
   const isMountedRef = useRef(true);
+  const fetchedWordLenDateRef = useRef<string | null>(null);
 
-  const fetchLeaderboard = useCallback(async (playerIdentity?: string) => {
+  const fetchTodayWordLength = useCallback(async (localDate: string) => {
+    if (fetchedWordLenDateRef.current === localDate) return;
     try {
-      if (!hasLoadedRef.current) setLoading(true);
-      setFetchError(false);
-
-      const localDate = new Date().toLocaleDateString('en-CA');
-      setDisplayDate(formatDisplayDate(localDate));
-
-      const usernameQuery = playerIdentity
-        ? `&username=${encodeURIComponent(playerIdentity)}`
-        : '';
-      const endpoint = `/leaderboard?date=${localDate}&v=2${usernameQuery}`;
-
-      const response = await fetch(`${API_URL}${endpoint}`);
-
-      if (!response.ok) {
-        throw new Error(`Server responded with status: ${response.status}`);
-      }
-
+      const response = await fetch(`${WORD_OF_DAY_API_URL}/getword?date=${localDate}`);
+      if (!response.ok) return;
       const json = await response.json();
-      if (!isMountedRef.current) return;
-
-      if (json.players) {
-        setData({
-          players: json.players,
-          stats: json.stats || { total_today: 0, total_all_time: 0 },
-          user_rank: json.user_rank ?? null,
-        });
-      } else if (Array.isArray(json)) {
-        setData({
-          players: json,
-          stats: { total_today: 0, total_all_time: 0 },
-          user_rank: null,
-        });
+      if (isMountedRef.current && typeof json?.word === 'string' && json.word.length > 0) {
+        fetchedWordLenDateRef.current = localDate;
+        setTodayWordLength(json.word.length);
       }
-
-      hasLoadedRef.current = true;
-
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-      }
-      setShowRefreshedText(true);
-      timeoutRef.current = setTimeout(() => {
-        if (isMountedRef.current) {
-          setShowRefreshedText(false);
-        }
-      }, 1500);
-    } catch (error) {
-      console.error('Error fetching leaderboard:', error);
-      if (isMountedRef.current) {
-        setFetchError(true);
-      }
-    } finally {
-      if (isMountedRef.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
+    } catch {
+      // Non-critical fallback metadata for legacy score estimation
     }
   }, []);
+
+  const fetchLeaderboard = useCallback(
+    async (playerIdentity?: string) => {
+      try {
+        if (!hasLoadedRef.current) setLoading(true);
+        setFetchError(false);
+
+        const localDate = new Date().toLocaleDateString('en-CA');
+        setDisplayDate(formatDisplayDate(localDate));
+
+        const usernameQuery = playerIdentity
+          ? `&username=${encodeURIComponent(playerIdentity)}`
+          : '';
+        const endpoint = `/leaderboard?date=${localDate}&v=2${usernameQuery}`;
+
+        const response = await fetch(`${API_URL}${endpoint}`);
+
+        if (!response.ok) {
+          throw new Error(`Server responded with status: ${response.status}`);
+        }
+
+        const json = await response.json();
+        if (!isMountedRef.current) return;
+
+        const players: LeaderboardPlayer[] = Array.isArray(json.players)
+          ? json.players
+          : Array.isArray(json)
+          ? json
+          : [];
+        const userRank: UserRankInfo | null = json.user_rank ?? null;
+
+        setData({
+          players,
+          stats: json.stats || { total_today: 0, total_all_time: 0 },
+          user_rank: userRank,
+        });
+
+        // Only fetch today's word length in the background if any entry lacks stored turns
+        const needsLegacyEstimate =
+          players.some((p) => p.turns == null) || Boolean(userRank && userRank.turns == null);
+        if (needsLegacyEstimate) {
+          fetchTodayWordLength(localDate);
+        }
+
+        hasLoadedRef.current = true;
+
+        if (timeoutRef.current) {
+          clearTimeout(timeoutRef.current);
+        }
+        setShowRefreshedText(true);
+        timeoutRef.current = setTimeout(() => {
+          if (isMountedRef.current) {
+            setShowRefreshedText(false);
+          }
+        }, 1500);
+      } catch (error) {
+        console.error('Error fetching leaderboard:', error);
+        if (isMountedRef.current) {
+          setFetchError(true);
+        }
+      } finally {
+        if (isMountedRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [fetchTodayWordLength]
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -171,58 +203,147 @@ const LeaderboardScreen = () => {
     return null;
   };
 
-  const renderItem = ({ item, index }: { item: LeaderboardPlayer; index: number }) => {
-    const displayName = formatDisplayName(item.username);
-    const isMe = Boolean(savedName && isSamePlayerIdentity(item.username || '', savedName));
-    const podiumColor = getPodiumColor(index);
+  const toggleRow = (rowKey: string) => {
+    setExpandedRowKey((prev) => (prev === rowKey ? null : rowKey));
+  };
 
+  const renderScoreRow = (
+    item: LeaderboardPlayer,
+    rankNumber: number,
+    rowKey: string,
+    isMe: boolean,
+    podiumColor: string | null
+  ) => {
+    const displayName = formatDisplayName(item.username);
     const displayScore =
       item.score !== undefined && item.score !== null ? item.score.toFixed(2) : '0.00';
+    const exactScore =
+      item.score !== undefined && item.score !== null ? item.score.toFixed(4) : '0.0000';
+    const isExpanded = expandedRowKey === rowKey;
+    const details = isExpanded
+      ? resolveLeaderboardSolveDetails(item, todayWordLength)
+      : null;
 
     return (
-      <View
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => toggleRow(rowKey)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: isExpanded }}
+        accessibilityLabel={`${displayName}, rank ${rankNumber}, score ${displayScore}. Tap for turn and time details.`}
+        testID={`leaderboard-row-${rowKey}`}
         style={[
-          styles.row,
+          styles.rowCard,
           {
             backgroundColor: isMe ? palette.myRowBg : palette.surfaceBg,
             borderColor: isMe ? palette.myRowBorder : palette.surfaceBorder,
           },
         ]}
       >
-        <View style={styles.rankContainer}>
-          {podiumColor ? (
-            <View style={styles.podiumRank}>
-              <AppIcon name="award" size={18} color={podiumColor} />
-              <Text style={[styles.rankText, { color: podiumColor, fontSize: 18 }]}>
-                {index + 1}
+        <View style={styles.rowHeader}>
+          <View style={styles.rankContainer}>
+            {podiumColor ? (
+              <View style={styles.podiumRank}>
+                <AppIcon name="award" size={18} color={podiumColor} />
+                <Text style={[styles.rankText, { color: podiumColor, fontSize: 18 }]}>
+                  {rankNumber}
+                </Text>
+              </View>
+            ) : (
+              <Text
+                style={[
+                  styles.rankText,
+                  { color: isMe ? palette.titleText : palette.textMuted },
+                ]}
+              >
+                #{rankNumber}
               </Text>
-            </View>
-          ) : (
-            <Text style={[styles.rankText, { color: palette.textMuted }]}>#{index + 1}</Text>
-          )}
+            )}
+          </View>
+
+          <View style={styles.usernameContainer}>
+            <Text
+              style={[
+                styles.username,
+                { color: isMe ? palette.titleText : palette.textPrimary },
+                isMe && styles.myText,
+              ]}
+              numberOfLines={1}
+            >
+              {displayName}
+            </Text>
+            {isMe ? (
+              <View style={[styles.youBadge, { backgroundColor: palette.youBadgeBg }]}>
+                <Text style={[styles.youBadgeText, { color: palette.youBadgeText }]}>YOU</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.scoreCluster}>
+            <Text style={[styles.scoreText, { color: palette.accentText }]}>{displayScore}</Text>
+            <AppIcon
+              name={isExpanded ? 'chevron-up' : 'chevron-down'}
+              size={15}
+              color={palette.textMuted}
+            />
+          </View>
         </View>
 
-        <View style={styles.usernameContainer}>
-          <Text
-            style={[
-              styles.username,
-              { color: isMe ? palette.titleText : palette.textPrimary },
-              isMe && styles.myText,
-            ]}
-            numberOfLines={1}
+        {isExpanded && details ? (
+          <View
+            style={[styles.detailsTray, { borderTopColor: palette.divider }]}
+            testID={`leaderboard-details-${rowKey}`}
           >
-            {displayName}
-          </Text>
-          {isMe ? (
-            <View style={[styles.youBadge, { backgroundColor: palette.youBadgeBg }]}>
-              <Text style={[styles.youBadgeText, { color: palette.youBadgeText }]}>YOU</Text>
+            <View style={styles.detailsGrid}>
+              <View style={styles.detailMetric}>
+                <Text style={[styles.detailLabel, { color: palette.textMuted }]}>Turns</Text>
+                <Text style={[styles.detailValue, { color: palette.textPrimary }]}>
+                  {details.turnsLabel}
+                </Text>
+              </View>
+              <View style={[styles.detailDivider, { backgroundColor: palette.divider }]} />
+              <View style={styles.detailMetric}>
+                <Text style={[styles.detailLabel, { color: palette.textMuted }]}>Time</Text>
+                <Text style={[styles.detailValue, { color: palette.textPrimary }]}>
+                  {details.timeLabel}
+                </Text>
+              </View>
+              <View style={[styles.detailDivider, { backgroundColor: palette.divider }]} />
+              <View style={styles.detailMetric}>
+                <Text style={[styles.detailLabel, { color: palette.textMuted }]}>Hints</Text>
+                <Text
+                  style={[
+                    styles.detailValue,
+                    { color: details.usedHints ? palette.warningText : palette.textPrimary },
+                  ]}
+                >
+                  {details.hintsLabel}
+                </Text>
+              </View>
+              <View style={[styles.detailDivider, { backgroundColor: palette.divider }]} />
+              <View style={styles.detailMetric}>
+                <Text style={[styles.detailLabel, { color: palette.textMuted }]}>Exact</Text>
+                <Text style={[styles.detailValue, { color: palette.accentText }]}>
+                  {exactScore}
+                </Text>
+              </View>
             </View>
-          ) : null}
-        </View>
-
-        <Text style={[styles.scoreText, { color: palette.accentText }]}>{displayScore}</Text>
-      </View>
+            {details.isEstimated ? (
+              <Text style={[styles.estimatedNote, { color: palette.textMuted }]}>
+                Estimated from score (older app submission)
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </TouchableOpacity>
     );
+  };
+
+  const renderItem = ({ item, index }: { item: LeaderboardPlayer; index: number }) => {
+    const isMe = Boolean(savedName && isSamePlayerIdentity(item.username || '', savedName));
+    const podiumColor = getPodiumColor(index);
+    const rowKey = `top-${index}-${item.username}`;
+    return renderScoreRow(item, index + 1, rowKey, isMe, podiumColor);
   };
 
   const isAlreadyInTopList = Boolean(
@@ -235,66 +356,50 @@ const LeaderboardScreen = () => {
   );
 
   const renderStatsHeader = () => (
-    <View
-      style={[
-        styles.statsHeader,
-        {
-          backgroundColor: palette.surfaceBg,
-          borderColor: palette.surfaceBorder,
-        },
-      ]}
-    >
-      <View style={styles.statBox}>
-        <Text style={[styles.statNumber, { color: palette.titleText }]}>
-          {data.stats?.total_today || 0}
-        </Text>
-        <Text style={[styles.statLabel, { color: palette.textMuted }]}>Solves Today</Text>
+    <View>
+      <View
+        style={[
+          styles.statsHeader,
+          {
+            backgroundColor: palette.surfaceBg,
+            borderColor: palette.surfaceBorder,
+          },
+        ]}
+      >
+        <View style={styles.statBox}>
+          <Text style={[styles.statNumber, { color: palette.titleText }]}>
+            {data.stats?.total_today || 0}
+          </Text>
+          <Text style={[styles.statLabel, { color: palette.textMuted }]}>Solves Today</Text>
+        </View>
+        <View style={[styles.statDivider, { backgroundColor: palette.divider }]} />
+        <View style={styles.statBox}>
+          <Text style={[styles.statNumber, { color: palette.titleText }]}>
+            {data.stats?.total_all_time || 0}
+          </Text>
+          <Text style={[styles.statLabel, { color: palette.textMuted }]}>All Time Solves</Text>
+        </View>
       </View>
-      <View style={[styles.statDivider, { backgroundColor: palette.divider }]} />
-      <View style={styles.statBox}>
-        <Text style={[styles.statNumber, { color: palette.titleText }]}>
-          {data.stats?.total_all_time || 0}
+      {data.players.length > 0 ? (
+        <Text style={[styles.tapHint, { color: palette.textMuted }]}>
+          Tap any score to see turns &amp; time
         </Text>
-        <Text style={[styles.statLabel, { color: palette.textMuted }]}>All Time Solves</Text>
-      </View>
+      ) : null}
     </View>
   );
 
   const renderFooter = () => {
     if (!showPinnedUserRank || !data.user_rank) return null;
-    const displayName = formatDisplayName(data.user_rank.username);
     return (
       <View style={styles.pinnedSection} testID="pinned-user-rank">
         <Text style={[styles.pinnedLabel, { color: palette.textMuted }]}>Your Rank Today</Text>
-        <View
-          style={[
-            styles.row,
-            {
-              backgroundColor: palette.myRowBg,
-              borderColor: palette.myRowBorder,
-            },
-          ]}
-        >
-          <View style={styles.rankContainer}>
-            <Text style={[styles.rankText, { color: palette.titleText }]}>
-              #{data.user_rank.rank}
-            </Text>
-          </View>
-          <View style={styles.usernameContainer}>
-            <Text
-              style={[styles.username, styles.myText, { color: palette.titleText }]}
-              numberOfLines={1}
-            >
-              {displayName}
-            </Text>
-            <View style={[styles.youBadge, { backgroundColor: palette.youBadgeBg }]}>
-              <Text style={[styles.youBadgeText, { color: palette.youBadgeText }]}>YOU</Text>
-            </View>
-          </View>
-          <Text style={[styles.scoreText, { color: palette.accentText }]}>
-            {data.user_rank.score.toFixed(2)}
-          </Text>
-        </View>
+        {renderScoreRow(
+          data.user_rank,
+          data.user_rank.rank,
+          `pinned-${data.user_rank.username}`,
+          true,
+          null
+        )}
       </View>
     );
   };
@@ -372,6 +477,7 @@ const LeaderboardScreen = () => {
         <FlatList
           data={data.players}
           renderItem={renderItem}
+          extraData={`${expandedRowKey ?? ''}-${todayWordLength ?? ''}`}
           keyExtractor={(item, index) => `${item.username}-${index}`}
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={renderStatsHeader}
@@ -469,10 +575,8 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingBottom: 30,
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
+  rowCard: {
+    paddingVertical: 13,
     paddingHorizontal: 15,
     borderRadius: 14,
     borderWidth: 1,
@@ -483,8 +587,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.08,
     shadowRadius: 2,
   },
+  rowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   rankContainer: {
-    width: 52,
+    width: 50,
   },
   podiumRank: {
     flexDirection: 'row',
@@ -520,9 +628,49 @@ const styles = StyleSheet.create({
   myText: {
     fontWeight: '900',
   },
+  scoreCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   scoreText: {
     fontSize: 16,
     fontWeight: '800',
+  },
+  detailsTray: {
+    marginTop: 11,
+    paddingTop: 11,
+    borderTopWidth: 1,
+  },
+  detailsGrid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+  },
+  detailMetric: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  detailLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 2,
+  },
+  detailValue: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  detailDivider: {
+    width: 1,
+    height: 24,
+  },
+  estimatedNote: {
+    fontSize: 11,
+    fontStyle: 'italic',
+    textAlign: 'center',
+    marginTop: 8,
   },
   loader: {
     flex: 1,
@@ -532,7 +680,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: 16,
     padding: 15,
-    marginBottom: 16,
+    marginBottom: 10,
     alignItems: 'center',
     justifyContent: 'space-around',
     borderWidth: 1,
@@ -541,6 +689,12 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.08,
     shadowRadius: 2,
+  },
+  tapHint: {
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginBottom: 12,
   },
   statBox: {
     alignItems: 'center',

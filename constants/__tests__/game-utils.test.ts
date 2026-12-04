@@ -7,6 +7,7 @@ import {
   getTimeUntilLocalMidnight,
   isNewerVersion,
   matchesLengthFilter,
+  resolveLeaderboardSolveDetails,
 } from '../game-utils';
 
 describe('game-utils', () => {
@@ -99,6 +100,49 @@ describe('game-utils', () => {
     it('formats ISO date string cleanly', () => {
       expect(formatDisplayDate('2026-12-03')).toContain('2026');
       expect(formatDisplayDate('invalid')).toBe('invalid');
+    });
+  });
+
+  describe('resolveLeaderboardSolveDetails', () => {
+    it('returns exact recorded stats when turns and elapsed_seconds are stored', () => {
+      const details = resolveLeaderboardSolveDetails(
+        { score: 304.3883, turns: 2, elapsed_seconds: 18, hints: 0 },
+        5
+      );
+      expect(details).toEqual({
+        turnsLabel: '2',
+        timeLabel: '18s',
+        hintsLabel: 'None',
+        usedHints: false,
+        isEstimated: false,
+      });
+    });
+
+    it('reconstructs turns and time from score for legacy no-hint solves', () => {
+      const generated = calculateScoreDetails(5, 2, 0, 18);
+      const details = resolveLeaderboardSolveDetails({ score: generated.score }, 5);
+      expect(details.turnsLabel).toBe('2');
+      expect(details.timeLabel).toBe('18s');
+      expect(details.hintsLabel).toBe('None');
+      expect(details.isEstimated).toBe(true);
+    });
+
+    it('shows wordLength+ turns when legacy no-hint score has zero turn score', () => {
+      const generated = calculateScoreDetails(5, 6, 0, 45);
+      const details = resolveLeaderboardSolveDetails({ score: generated.score }, 5);
+      expect(details.turnsLabel).toBe('5+');
+      expect(details.timeLabel).toBe('45s');
+      expect(details.isEstimated).toBe(true);
+    });
+
+    it('recovers time and hint flag for legacy negative hinted scores', () => {
+      const generated = calculateScoreDetails(5, 2, 1, 18);
+      const details = resolveLeaderboardSolveDetails({ score: generated.score }, 5);
+      expect(details.turnsLabel).toBe('—');
+      expect(details.timeLabel).toBe('18s');
+      expect(details.hintsLabel).toBe('Used');
+      expect(details.usedHints).toBe(true);
+      expect(details.isEstimated).toBe(true);
     });
   });
 });

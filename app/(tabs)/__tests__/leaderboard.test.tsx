@@ -1,6 +1,6 @@
 import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { act, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 
 import {
   clearActivePlayerName,
@@ -117,5 +117,63 @@ describe('LeaderboardScreen player identity matching', () => {
     await findByTestId('leaderboard-error-state');
     expect(await findByText('TRY AGAIN')).toBeTruthy();
     expect(queryByText('No solves yet today!')).toBeNull();
+  });
+
+  it('expands a leaderboard row on press to show exact turns, time, hints, and exact score', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        players: [
+          {
+            username: 'Alice#TOP001',
+            score: 304.3883,
+            turns: 2,
+            elapsed_seconds: 18,
+            hints: 0,
+          },
+        ],
+        stats: { total_today: 1, total_all_time: 10 },
+      }),
+    }) as any;
+
+    const { findByTestId, findByText, queryByTestId } = await render(<LeaderboardScreen />);
+    const row = await findByTestId('leaderboard-row-top-0-Alice#TOP001');
+    expect(queryByTestId('leaderboard-details-top-0-Alice#TOP001')).toBeNull();
+
+    // Tap row -> expands turn & time details
+    await fireEvent.press(row);
+    await findByTestId('leaderboard-details-top-0-Alice#TOP001');
+    expect(await findByText('18s')).toBeTruthy();
+    expect(await findByText('None')).toBeTruthy();
+    expect(await findByText('304.3883')).toBeTruthy();
+
+    // Tap again -> collapses
+    await fireEvent.press(row);
+    expect(queryByTestId('leaderboard-details-top-0-Alice#TOP001')).toBeNull();
+  });
+
+  it('estimates turns and time on press for legacy rows without stored stats', async () => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/getword?date=')) {
+        return { ok: true, json: async () => ({ word: 'speed' }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          players: [{ username: 'Legacy#OLD001', score: 305.0 }],
+          stats: { total_today: 1, total_all_time: 10 },
+        }),
+      };
+    }) as any;
+
+    const { findByTestId, findByText } = await render(<LeaderboardScreen />);
+    const row = await findByTestId('leaderboard-row-top-0-Legacy#OLD001');
+    await fireEvent.press(row);
+
+    await findByTestId('leaderboard-details-top-0-Legacy#OLD001');
+    expect(await findByText('2')).toBeTruthy();
+    expect(await findByText('9s')).toBeTruthy();
+    expect(await findByText('Estimated from score (older app submission)')).toBeTruthy();
   });
 });

@@ -54,7 +54,7 @@ import {
   getTimeUntilLocalMidnight,
   isNewerVersion,
 } from '@/constants/game-utils';
-import { hapticError, hapticHop, hapticWin } from '@/constants/haptics';
+import { hapticError, hapticHop, hapticKeyPress, hapticWin } from '@/constants/haptics';
 import {
   clearActivePlayerName,
   generateAlphanumericSuffix,
@@ -641,6 +641,22 @@ export default function App() {
     ? TARGET_WORD.slice(0, revealedPrefix.length + hintedLettersCount)
     : revealedPrefix;
 
+  const effectiveInput = userInput.startsWith(confirmedPrefix)
+    ? userInput
+    : confirmedPrefix + userInput;
+  const hasTypedLetters = effectiveInput.length > confirmedPrefix.length;
+
+  const handleClearInput = () => {
+    if (isGameOver || isValidating || !hasTypedLetters) return;
+    hapticKeyPress();
+    setUserInput('');
+    setRejectedWord(null);
+    if (messageTone === 'error') {
+      setMessage(`${TARGET_WORD.length} letters. Starts with "${confirmedPrefix}"`);
+      setMessageTone('neutral');
+    }
+  };
+
   const handleCloseRules = () => {
     setShowRules(false);
     if (!startTime && !isGameOver && !alreadySolved) {
@@ -665,7 +681,8 @@ export default function App() {
     name: string,
     finalScore: string | number,
     id: string,
-    submitDate?: string
+    submitDate?: string,
+    stats?: { turns: number; elapsedSeconds: number; hints: number }
   ) => {
     const localDate = submitDate || loadedDateRef.current || getLocalDateString();
     setIsSubmitting(true);
@@ -675,6 +692,14 @@ export default function App() {
         currentName = `${getCleanName(name)}#${generateAlphanumericSuffix()}`;
       }
 
+      const statsPayload = stats
+        ? {
+            turns: stats.turns,
+            elapsed_seconds: stats.elapsedSeconds,
+            hints: stats.hints,
+          }
+        : {};
+
       let response = await fetch('https://wordfrogleaderboard.superjeffc.com/submit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -683,6 +708,7 @@ export default function App() {
           score: Number(finalScore),
           date: localDate,
           uuid: id,
+          ...statsPayload,
         }),
       });
 
@@ -708,6 +734,7 @@ export default function App() {
             score: Number(finalScore),
             date: localDate,
             uuid: id,
+            ...statsPayload,
           }),
         });
         result = await response.json();
@@ -764,6 +791,7 @@ export default function App() {
     setIsSubmitting(true);
     try {
       const scoreDetails = getScoreInfo();
+      const elapsedSec = Math.round(getElapsedSeconds());
 
       let attempts = 0;
       let response = await fetch('https://wordfrogleaderboard.superjeffc.com/submit', {
@@ -774,6 +802,9 @@ export default function App() {
           score: Number(scoreDetails.scoreRaw),
           date: localDate,
           uuid: submissionId ?? null,
+          turns: turnCount,
+          elapsed_seconds: elapsedSec,
+          hints: hintCount,
         }),
       });
 
@@ -796,6 +827,9 @@ export default function App() {
             score: Number(scoreDetails.scoreRaw),
             date: localDate,
             uuid: submissionId ?? null,
+            turns: turnCount,
+            elapsed_seconds: elapsedSec,
+            hints: hintCount,
           }),
         });
         result = await response.json();
@@ -935,7 +969,8 @@ export default function App() {
   const autoSubmitScore = async (
     finalScore: string | number,
     id: string,
-    submitDate?: string
+    submitDate?: string,
+    stats?: { turns: number; elapsedSeconds: number; hints: number }
   ) => {
     try {
       const localDate = submitDate || loadedDateRef.current || getLocalDateString();
@@ -947,6 +982,13 @@ export default function App() {
           score: Number(finalScore),
           date: localDate,
           uuid: id,
+          ...(stats
+            ? {
+                turns: stats.turns,
+                elapsed_seconds: stats.elapsedSeconds,
+                hints: stats.hints,
+              }
+            : {}),
         }),
       });
     } catch (error) {
@@ -1074,15 +1116,21 @@ export default function App() {
         wordLength: TARGET_WORD.length,
       }).then(() => refreshStats(savedName, submitPuzzleDate));
 
+      const submitStats = {
+        turns: nextTurns,
+        elapsedSeconds: elapsedSec,
+        hints: hintCount,
+      };
+
       if (savedName) {
         try {
           await markIdentitySolvedDate(savedName, submitPuzzleDate);
         } catch (err) {
           console.error('Error saving solved date:', err);
         }
-        autoSubmitWithSavedName(savedName, scoreInfo.scoreRaw, newId, submitPuzzleDate);
+        autoSubmitWithSavedName(savedName, scoreInfo.scoreRaw, newId, submitPuzzleDate, submitStats);
       } else {
-        autoSubmitScore(scoreInfo.scoreRaw, newId, submitPuzzleDate);
+        autoSubmitScore(scoreInfo.scoreRaw, newId, submitPuzzleDate, submitStats);
       }
 
       setMessage('BULLSEYE!\n\nCome back tomorrow for another word!');
@@ -1190,6 +1238,9 @@ export default function App() {
       } else if (e.key === 'Backspace') {
         e.preventDefault();
         handleKeyPress('⌫');
+      } else if (e.key === 'Escape' && hasTypedLetters) {
+        e.preventDefault();
+        handleClearInput();
       } else if (/^[a-zA-Z]$/.test(e.key)) {
         e.preventDefault();
         handleKeyPress(e.key.toUpperCase());
@@ -1242,6 +1293,7 @@ export default function App() {
   const currentScoreInfo = getScoreInfo();
   const elapsedSecondsDisplay = Math.floor(getElapsedSeconds());
   const displayWordForAlreadySolved = solvedSummary?.word || TARGET_WORD;
+  const showKeyboard = !loadError && !alreadySolved && !isGameOver;
 
   return (
     <View
@@ -1296,7 +1348,11 @@ export default function App() {
       />
 
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.scrollContent,
+          showKeyboard && styles.scrollContentPlaying,
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.contentColumn}>
@@ -1610,7 +1666,7 @@ export default function App() {
                   </View>
                 ) : (
                   <>
-                    {/* Compact action bar above keyboard */}
+                    {/* Compact action bar above used words */}
                     <View style={styles.controlsRow}>
                       <TouchableOpacity
                         style={[
@@ -1630,15 +1686,54 @@ export default function App() {
                           GET HINT
                         </Text>
                       </TouchableOpacity>
+
+                      {hasTypedLetters ? (
+                        <TouchableOpacity
+                          style={[
+                            styles.clearBtn,
+                            messageTone === 'error'
+                              ? {
+                                  backgroundColor: palette.errorBg,
+                                  borderColor: palette.errorBorder,
+                                }
+                              : {
+                                  backgroundColor: palette.surfaceBg,
+                                  borderColor: palette.surfaceBorder,
+                                },
+                          ]}
+                          onPress={handleClearInput}
+                          activeOpacity={0.75}
+                          accessibilityRole="button"
+                          accessibilityLabel="Clear typed letters"
+                          testID="clear-guess-btn"
+                        >
+                          <AppIcon
+                            name="x"
+                            size={15}
+                            color={
+                              messageTone === 'error'
+                                ? palette.errorText
+                                : palette.textSecondary
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.clearBtnText,
+                              {
+                                color:
+                                  messageTone === 'error'
+                                    ? palette.errorText
+                                    : palette.textSecondary,
+                              },
+                            ]}
+                          >
+                            CLEAR
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
 
                     <UsedWordsBar usedWords={usedWords} />
-
-                    <GameKeyboard
-                      onKeyPress={handleKeyPress}
-                      isValidating={isValidating}
-                      disabled={isGameOver}
-                    />
                   </>
                 )}
               </View>
@@ -1646,6 +1741,17 @@ export default function App() {
           )}
         </View>
       </ScrollView>
+
+      {showKeyboard ? (
+        <View style={styles.keyboardDock} testID="keyboard-dock">
+          <GameKeyboard
+            onKeyPress={handleKeyPress}
+            onClear={handleClearInput}
+            isValidating={isValidating}
+            disabled={isGameOver}
+          />
+        </View>
+      ) : null}
 
       <RulesModal
         visible={showRules}
@@ -1746,11 +1852,25 @@ const styles = StyleSheet.create({
   updateDismiss: {
     padding: 4,
   },
+  scrollView: {
+    flex: 1,
+  },
   scrollContent: {
     flexGrow: 1,
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingBottom: 24,
+  },
+  scrollContentPlaying: {
+    justifyContent: 'center',
+    paddingBottom: 12,
+  },
+  keyboardDock: {
+    width: '100%',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    paddingBottom: 10,
   },
   contentColumn: {
     width: '100%',
@@ -1778,6 +1898,7 @@ const styles = StyleSheet.create({
   },
   controlsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
@@ -1794,6 +1915,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
   },
   hintBtnText: {
+    fontWeight: '800',
+    fontSize: 13,
+    letterSpacing: 0.4,
+  },
+  clearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderWidth: 1.5,
+    borderRadius: 999,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
+  clearBtnText: {
     fontWeight: '800',
     fontSize: 13,
     letterSpacing: 0.4,

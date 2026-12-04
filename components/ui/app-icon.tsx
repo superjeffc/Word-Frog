@@ -26,7 +26,9 @@ export type AppIconName =
   | 'clock'
   | 'wifi-off'
   | 'award'
-  | 'x';
+  | 'x'
+  | 'chevron-down'
+  | 'chevron-up';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -60,6 +62,8 @@ const IONICON_MAP: Record<AppIconName, React.ComponentProps<typeof Ionicons>['na
   'wifi-off': 'cloud-offline-outline',
   award: 'medal-outline',
   x: 'close',
+  'chevron-down': 'chevron-down',
+  'chevron-up': 'chevron-up',
 };
 
 export function AppIcon({ name, size = 18, color = '#2e7d32', style }: AppIconProps) {

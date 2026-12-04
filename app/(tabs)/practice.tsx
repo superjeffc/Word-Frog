@@ -44,7 +44,7 @@ import {
   WORD_LENGTH_FILTERS,
   type WordLengthFilter,
 } from '@/constants/game-utils';
-import { hapticError, hapticHop, hapticWin } from '@/constants/haptics';
+import { hapticError, hapticHop, hapticKeyPress, hapticWin } from '@/constants/haptics';
 import {
   clearActivePlayerName,
   getActivePlayerName,
@@ -270,6 +270,22 @@ export default function PracticeScreen() {
   const confirmedPrefix = TARGET_WORD
     ? TARGET_WORD.slice(0, revealedPrefix.length + hintedLettersCount)
     : revealedPrefix;
+
+  const effectiveInput = userInput.startsWith(confirmedPrefix)
+    ? userInput
+    : confirmedPrefix + userInput;
+  const hasTypedLetters = effectiveInput.length > confirmedPrefix.length;
+
+  const handleClearInput = () => {
+    if (isGameOver || isValidating || !hasTypedLetters) return;
+    hapticKeyPress();
+    setUserInput('');
+    setRejectedWord(null);
+    if (messageTone === 'error') {
+      setMessage(`${TARGET_WORD.length} letters. Starts with "${confirmedPrefix}"`);
+      setMessageTone('neutral');
+    }
+  };
 
   const getElapsedSeconds = (finalEndTime: Date | null = endTime): number => {
     if (!startTime) return 0;
@@ -607,6 +623,9 @@ export default function PracticeScreen() {
       } else if (e.key === 'Backspace') {
         e.preventDefault();
         handleKeyPress('⌫');
+      } else if (e.key === 'Escape' && hasTypedLetters) {
+        e.preventDefault();
+        handleClearInput();
       } else if (/^[a-zA-Z]$/.test(e.key)) {
         e.preventDefault();
         handleKeyPress(e.key.toUpperCase());
@@ -648,6 +667,7 @@ export default function PracticeScreen() {
 
   const scoreInfo = getScoreInfo();
   const elapsedSecondsDisplay = Math.floor(getElapsedSeconds());
+  const showKeyboard = !isGameOver;
 
   return (
     <View
@@ -666,7 +686,11 @@ export default function PracticeScreen() {
       />
 
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.scrollContent,
+          showKeyboard && styles.scrollContentPlaying,
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.contentColumn}>
@@ -853,6 +877,51 @@ export default function PracticeScreen() {
                     </Text>
                   </TouchableOpacity>
 
+                  {hasTypedLetters ? (
+                    <TouchableOpacity
+                      style={[
+                        styles.clearBtn,
+                        messageTone === 'error'
+                          ? {
+                              backgroundColor: palette.errorBg,
+                              borderColor: palette.errorBorder,
+                            }
+                          : {
+                              backgroundColor: palette.surfaceBg,
+                              borderColor: palette.surfaceBorder,
+                            },
+                      ]}
+                      onPress={handleClearInput}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear typed letters"
+                      testID="clear-guess-btn"
+                    >
+                      <AppIcon
+                        name="x"
+                        size={15}
+                        color={
+                          messageTone === 'error'
+                            ? palette.errorText
+                            : palette.textSecondary
+                        }
+                      />
+                      <Text
+                        style={[
+                          styles.clearBtnText,
+                          {
+                            color:
+                              messageTone === 'error'
+                                ? palette.errorText
+                                : palette.textSecondary,
+                          },
+                        ]}
+                      >
+                        CLEAR
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+
                   <TouchableOpacity
                     style={[
                       styles.skipBtn,
@@ -875,17 +944,22 @@ export default function PracticeScreen() {
                 </View>
 
                 <UsedWordsBar usedWords={usedWords} />
-
-                <GameKeyboard
-                  onKeyPress={handleKeyPress}
-                  isValidating={isValidating}
-                  disabled={isGameOver}
-                />
               </>
             )}
           </View>
         </View>
       </ScrollView>
+
+      {showKeyboard ? (
+        <View style={styles.keyboardDock} testID="keyboard-dock">
+          <GameKeyboard
+            onKeyPress={handleKeyPress}
+            onClear={handleClearInput}
+            isValidating={isValidating}
+            disabled={isGameOver}
+          />
+        </View>
+      ) : null}
 
       <RulesModal
         visible={showRules}
@@ -941,11 +1015,25 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontStyle: 'italic',
   },
+  scrollView: {
+    flex: 1,
+  },
   scrollContent: {
     flexGrow: 1,
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingBottom: 24,
+  },
+  scrollContentPlaying: {
+    justifyContent: 'center',
+    paddingBottom: 12,
+  },
+  keyboardDock: {
+    width: '100%',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    paddingBottom: 10,
   },
   contentColumn: {
     width: '100%',
@@ -1009,6 +1097,7 @@ const styles = StyleSheet.create({
   },
   controlsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
@@ -1025,6 +1114,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
   },
   hintBtnText: {
+    fontWeight: '800',
+    fontSize: 13,
+    letterSpacing: 0.4,
+  },
+  clearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderWidth: 1.5,
+    borderRadius: 999,
+    paddingVertical: 8,
+    paddingHorizontal: 15,
+  },
+  clearBtnText: {
     fontWeight: '800',
     fontSize: 13,
     letterSpacing: 0.4,

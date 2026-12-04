@@ -204,6 +204,10 @@ function renderPaths(name: AppIconName): React.ReactNode {
           <line x1="6" y1="6" x2="18" y2="18" />
         </>
       );
+    case 'chevron-down':
+      return <polyline points="6 9 12 15 18 9" />;
+    case 'chevron-up':
+      return <polyline points="18 15 12 9 6 15" />;
   }
 }
 

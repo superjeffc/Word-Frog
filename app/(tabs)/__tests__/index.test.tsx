@@ -449,6 +449,9 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
     });
 
     expect(submittedPayloads[0].date).toBe('2026-11-28');
+    expect(submittedPayloads[0].turns).toBe(1);
+    expect(submittedPayloads[0].hints).toBe(0);
+    expect(typeof submittedPayloads[0].elapsed_seconds).toBe('number');
     expect(await hasIdentitySolvedDate('Alice#ABC123', '2026-11-28')).toBe(true);
     expect(await hasIdentitySolvedDate('Alice#ABC123', '2026-11-29')).toBe(false);
 
@@ -621,6 +624,37 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
     await fireEvent.press(getByText('N'));
     await fireEvent.press(getByText('ENTER'));
     await findByText('Nice! Next letter: R');
+  });
+
+  it('shows a CLEAR button for typed/incorrect guesses that clears typed letters while keeping the revealed prefix', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+      validWords: ['FUN'],
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByText, getByLabelText, getByTestId, getByText, queryByTestId } = await render(
+      <App />
+    );
+    await findByText('4 letters. Starts with "F"');
+    expect(getByTestId('keyboard-dock')).toBeTruthy();
+    expect(queryByTestId('clear-guess-btn')).toBeNull();
+
+    // Submit an invalid guess ("FUX")
+    await fireEvent.press(getByText('U'));
+    await fireEvent.press(getByText('X'));
+    await fireEvent.press(getByText('ENTER'));
+
+    await findByText('"FUX" isn\'t in our dictionary.');
+    expect(getByTestId('clear-guess-btn')).toBeTruthy();
+
+    // Tap CLEAR -> clears "UX", keeps revealed "F", hides CLEAR, and resets error message
+    await fireEvent.press(getByTestId('clear-guess-btn'));
+    expect(getByLabelText('Letter 1: F, revealed')).toBeTruthy();
+    expect(getByLabelText('Letter 2: blank, active')).toBeTruthy();
+    expect(queryByTestId('clear-guess-btn')).toBeNull();
+    await findByText('4 letters. Starts with "F"');
   });
 
   it('allows reopening How to Play from the header button and shows semver update banner for 1.0.10', async () => {
