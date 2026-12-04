@@ -1504,7 +1504,7 @@ export default function App() {
               </View>
             </View>
           ) : (
-            <>
+            <View style={[styles.gameBody, showKeyboard && styles.gameBodyPlaying]}>
               <WordBoard
                 targetWord={TARGET_WORD}
                 revealedPrefix={revealedPrefix}
@@ -1737,7 +1737,7 @@ export default function App() {
                   </>
                 )}
               </View>
-            </>
+            </View>
           )}
         </View>
       </ScrollView>
@@ -1862,8 +1862,14 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   scrollContentPlaying: {
-    justifyContent: 'center',
     paddingBottom: 12,
+  },
+  gameBody: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  gameBodyPlaying: {
+    paddingTop: 18,
   },
   keyboardDock: {
     width: '100%',

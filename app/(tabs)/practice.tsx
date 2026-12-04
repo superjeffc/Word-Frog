@@ -752,16 +752,17 @@ export default function PracticeScreen() {
             })}
           </View>
 
-          <WordBoard
-            targetWord={TARGET_WORD}
-            revealedPrefix={revealedPrefix}
-            hintedLettersCount={hintedLettersCount}
-            userInput={userInput}
-            isGameOver={isGameOver}
-            isWin={isGameOver && !wasSkipped}
-            shakeTrigger={shakeTrigger}
-            resetTrigger={roundResetKey}
-          />
+          <View style={[styles.gameBody, showKeyboard && styles.gameBodyPlaying]}>
+            <WordBoard
+              targetWord={TARGET_WORD}
+              revealedPrefix={revealedPrefix}
+              hintedLettersCount={hintedLettersCount}
+              userInput={userInput}
+              isGameOver={isGameOver}
+              isWin={isGameOver && !wasSkipped}
+              shakeTrigger={shakeTrigger}
+              resetTrigger={roundResetKey}
+            />
 
           <View style={styles.inputArea}>
             <StatusMessage text={message} tone={messageTone} />
@@ -947,6 +948,7 @@ export default function PracticeScreen() {
               </>
             )}
           </View>
+          </View>
         </View>
       </ScrollView>
 
@@ -1025,8 +1027,14 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   scrollContentPlaying: {
-    justifyContent: 'center',
     paddingBottom: 12,
+  },
+  gameBody: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  gameBodyPlaying: {
+    paddingTop: 18,
   },
   keyboardDock: {
     width: '100%',
