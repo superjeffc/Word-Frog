@@ -1033,7 +1033,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 10,
     paddingTop: 6,
-    paddingBottom: 10,
+    paddingBottom: 28,
   },
   contentColumn: {
     width: '100%',
