@@ -1,7 +1,7 @@
 {
   "name": "wordfrog",
   "main": "expo-router/entry",
-  "version": "1.0.9",
+  "version": "1.1.0",
   "scripts": {
     "start": "expo start --tunnel",
     "predeploy": "npx expo export -p web  && echo 'wordfrog.superjeffc.com' > dist/CNAME && touch dist/.nojekyll && echo \"!**/node_modules\" > dist/.gitignore",

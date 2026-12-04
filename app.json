@@ -2,7 +2,7 @@
   "expo": {
     "name": "Word Frog",
     "slug": "wordfrog",
-    "version": "1.0.9",
+    "version": "1.1.0",
     "platforms": [
       "ios",
       "android",

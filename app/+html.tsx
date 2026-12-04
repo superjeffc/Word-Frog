@@ -28,7 +28,7 @@ const STRUCTURED_DATA = {
   playMode: 'SinglePlayer',
   inLanguage: 'en',
   isAccessibleForFree: true,
-  softwareVersion: '1.0.9',
+  softwareVersion: '1.1.0',
   offers: {
     '@type': 'Offer',
     price: '0',

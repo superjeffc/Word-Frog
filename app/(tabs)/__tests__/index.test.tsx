@@ -657,12 +657,12 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
     await findByText('4 letters. Starts with "F"');
   });
 
-  it('allows reopening How to Play from the header button and shows semver update banner for 1.0.10', async () => {
+  it('allows reopening How to Play from the header button and shows semver update banner for 1.1.10', async () => {
     await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/version.json')) {
-        return { ok: true, json: async () => ({ version: '1.0.10' }) };
+        return { ok: true, json: async () => ({ version: '1.1.10' }) };
       }
       if (url.includes('/getword?date=')) {
         return { ok: true, json: async () => ({ word: 'frog' }) };
@@ -675,7 +675,7 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
 
     const { findByText, getByTestId } = await render(<App />);
     await findByText('4 letters. Starts with "F"');
-    await findByText('Update available (v1.0.10)');
+    await findByText('Update available (v1.1.10)');
 
     await fireEvent.press(getByTestId('header-rules-btn'));
     await findByText('How to Play');
