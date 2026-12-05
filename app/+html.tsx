@@ -48,7 +48,7 @@ const STRUCTURED_DATA = {
   featureList: [
     'Synchronized daily word-guessing puzzle',
     'Strategic prefix-reveal word mechanics with animated frog mascot',
-    'Unlimited 4-to-8 letter random word Practice Mode',
+    'Unlimited 5+ letter random word Practice Mode',
     'Real-time global daily top 10 & all-time completion leaderboards',
     'Optional letter hints and dictionary definition lookup',
     'Free browser and mobile gameplay with zero data collection',
@@ -188,7 +188,7 @@ export default function Root({ children, pathname }: RootProps) {
               </li>
               <li>
                 <a href="/practice">Unlimited Practice Mode</a> — Train anytime
-                with random 4-to-8 letter words.
+                with random 5+ letter words.
               </li>
               <li>
                 <a href="/leaderboard">Global Daily Leaderboard</a> — Compete for

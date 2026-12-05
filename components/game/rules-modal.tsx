@@ -128,7 +128,7 @@ export function RulesModal({ visible, mode, hasStarted, onClose }: RulesModalPro
 
                 <Text style={[styles.ruleItem, { color: palette.textPrimary }]}>
                   <Text style={styles.bold}>1. Unlimited Play: </Text>
-                  Build a practice streak or switch between 4–5, 6–7, and 8+ letter words.
+                  Build a practice streak or switch between 5–6, 7–8, and 9+ letter words.
                 </Text>
 
                 <Text style={[styles.ruleItem, { color: palette.textPrimary }]}>

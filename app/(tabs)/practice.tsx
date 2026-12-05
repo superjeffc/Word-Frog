@@ -60,10 +60,45 @@ import { useSafeInsets } from '@/hooks/use-safe-insets';
 const PRACTICE_SEO = <SeoHead {...ROUTE_SEO.practice} />;
 
 const FALLBACK_WORDS_BY_FILTER: Record<WordLengthFilter, string[]> = {
-  any: ['FROG', 'LEAP', 'POND', 'TOAD', 'WATER', 'GREEN', 'JUMP', 'CROAK'],
-  short: ['FROG', 'LEAP', 'POND', 'TOAD', 'WATER', 'GREEN', 'JUMP', 'CROAK'],
-  medium: ['GARDEN', 'PLANET', 'MEADOW', 'RIPPLE', 'STREAM', 'SPRING', 'TADPOLE', 'LILYPAD'],
-  long: ['AMPHIBIAN', 'MARSHLAND', 'DRAGONFLY', 'WATERFALL', 'MOONLIGHT', 'SUNFLOWER'],
+  any: ['WATER', 'GREEN', 'CROAK', 'GARDEN', 'PLANET', 'MEADOW', 'TADPOLE', 'RAINBOW'],
+  short: [
+    'WATER',
+    'GREEN',
+    'CROAK',
+    'MARSH',
+    'RIVER',
+    'LOTUS',
+    'GARDEN',
+    'PLANET',
+    'MEADOW',
+    'RIPPLE',
+    'STREAM',
+    'SPRING',
+  ],
+  medium: [
+    'TADPOLE',
+    'ORCHARD',
+    'RAINBOW',
+    'WETLAND',
+    'CRICKET',
+    'BLOSSOM',
+    'BULLFROG',
+    'WOODLAND',
+    'WATERWAY',
+    'SUNLIGHT',
+    'HIGHLAND',
+    'BLUEBIRD',
+  ],
+  long: [
+    'AMPHIBIAN',
+    'MARSHLAND',
+    'DRAGONFLY',
+    'WATERFALL',
+    'MOONLIGHT',
+    'SUNFLOWER',
+    'WILDFLOWER',
+    'STREAMLINE',
+  ],
 };
 
 export const getRandomWord = async (filter: WordLengthFilter = 'any') => {

@@ -104,8 +104,7 @@ export default {
         return `${yyyy}-${mm}-${dd}`;
       };
 
-      const fetchCandidateWord = async (): Promise<string> => {
-        const dateString = pickRandomDateString();
+      const fetchCandidateWord = async (dateString: string): Promise<string> => {
         const res = await fetch(`https://wordfrogwordoftheday.superjeffc.com/getword?date=${dateString}`);
         if (!res.ok) {
           throw new Error("Failed to fetch word from daily API");
@@ -115,31 +114,55 @@ export default {
       };
 
       const fallbacks = [
-        "FROG", "LEAP", "POND", "TOAD", "WATER", "GREEN", "JUMP", "CROAK",
+        "WATER", "GREEN", "CROAK", "MARSH", "RIVER", "LOTUS",
         "GARDEN", "PLANET", "MEADOW", "RIPPLE", "STREAM", "SPRING",
-        "TADPOLE", "LILYPAD", "AMPHIBIAN", "MARSHLAND", "DRAGONFLY", "WATERFALL",
+        "TADPOLE", "ORCHARD", "RAINBOW", "WETLAND", "CRICKET", "BLOSSOM",
+        "BULLFROG", "WOODLAND", "WATERWAY", "SUNLIGHT", "HIGHLAND", "BLUEBIRD",
+        "AMPHIBIAN", "MARSHLAND", "DRAGONFLY", "WATERFALL", "MOONLIGHT", "SUNFLOWER",
       ];
 
       try {
         if (!hasLengthFilter) {
-          const word = await fetchCandidateWord();
+          const word = await fetchCandidateWord(pickRandomDateString());
           return new Response(JSON.stringify({ word }), {
             headers: { ...corsHeaders, "Content-Type": "application/json" }
           });
         }
 
-        const attempts = await Promise.allSettled(
-          Array.from({ length: 6 }, () => fetchCandidateWord())
-        );
-        const candidates = attempts
-          .filter((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled")
-          .map((r) => r.value);
+        const seenDates = new Set<string>();
+        const allCandidates: string[] = [];
+        const maxBatches = 3;
+        const batchSize = 6;
 
-        const matched = candidates.find(matchesBounds);
-        if (matched) {
-          return new Response(JSON.stringify({ word: matched }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json" }
-          });
+        for (let batch = 0; batch < maxBatches; batch++) {
+          const batchDates: string[] = [];
+          while (batchDates.length < batchSize) {
+            const candidateDate = pickRandomDateString();
+            if (!seenDates.has(candidateDate)) {
+              seenDates.add(candidateDate);
+              batchDates.push(candidateDate);
+            }
+          }
+
+          const attempts = await Promise.allSettled(
+            batchDates.map((dateStr) => fetchCandidateWord(dateStr))
+          );
+          const candidates = attempts
+            .filter((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled")
+            .map((r) => r.value);
+
+          allCandidates.push(...candidates);
+          const matched = candidates.find(matchesBounds);
+          if (matched) {
+            return new Response(JSON.stringify({ word: matched }), {
+              headers: { ...corsHeaders, "Content-Type": "application/json" }
+            });
+          }
+
+          // If the entire first batch failed to reach upstream, stop retrying and fall back immediately
+          if (candidates.length === 0) {
+            break;
+          }
         }
 
         const filteredFallbacks = fallbacks.filter(matchesBounds);
@@ -150,8 +173,8 @@ export default {
           });
         }
 
-        if (candidates.length > 0) {
-          return new Response(JSON.stringify({ word: candidates[0] }), {
+        if (allCandidates.length > 0) {
+          return new Response(JSON.stringify({ word: allCandidates[0] }), {
             headers: { ...corsHeaders, "Content-Type": "application/json" }
           });
         }

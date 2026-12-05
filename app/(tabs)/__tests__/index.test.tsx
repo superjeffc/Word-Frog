@@ -729,4 +729,143 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
       (global as any).window = originalWindow;
     }
   });
+
+  it('auto-reloads a stale web/PWA session on day rollover when a newer Expo bundle is deployed', async () => {
+    const originalOS = Platform.OS;
+    const originalDocument = (global as any).document;
+    const originalWindow = (global as any).window;
+    const originalSessionStorage = (global as any).sessionStorage;
+
+    const docListeners: Record<string, (() => void)[]> = {};
+    const reloadMock = jest.fn();
+    const sessionStore: Record<string, string> = {};
+    let remoteEntryScript = '/_expo/static/js/web/entry-oldhash111.js';
+
+    Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+    (global as any).document = {
+      visibilityState: 'visible',
+      querySelectorAll: jest.fn(() => [
+        { getAttribute: () => '/_expo/static/js/web/entry-oldhash111.js' },
+      ]),
+      addEventListener: jest.fn((event: string, cb: () => void) => {
+        docListeners[event] = [...(docListeners[event] || []), cb];
+      }),
+      removeEventListener: jest.fn((event: string, cb: () => void) => {
+        docListeners[event] = (docListeners[event] || []).filter((item) => item !== cb);
+      }),
+    };
+    (global as any).window = {
+      location: { origin: 'https://wordfrog.superjeffc.com', reload: reloadMock },
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    };
+    (global as any).sessionStorage = {
+      getItem: jest.fn((k: string) => sessionStore[k] ?? null),
+      setItem: jest.fn((k: string, v: string) => {
+        sessionStore[k] = v;
+      }),
+    };
+
+    try {
+      await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+      global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/?t=')) {
+          return {
+            ok: true,
+            text: async () => `<script defer src="${remoteEntryScript}"></script>`,
+          };
+        }
+        if (url.includes('/version.json')) {
+          return { ok: true, json: async () => ({ version: '1.0.9', webVersion: '1.1.0' }) };
+        }
+        if (url.includes('/getword?date=')) {
+          const date = new URL(url).searchParams.get('date');
+          return { ok: true, json: async () => ({ word: date === '2026-11-28' ? 'water' : 'planet' }) };
+        }
+        if (url.includes('/leaderboard?date=')) {
+          return { ok: true, json: async () => ({ players: [] }) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      }) as any;
+
+      const { findByText, unmount } = await render(<App />);
+      await findByText('5 letters. Starts with "W"');
+      expect(reloadMock).not.toHaveBeenCalled();
+
+      // New deploy ships overnight, then user wakes suspended PWA on the next morning
+      remoteEntryScript = '/_expo/static/js/web/entry-newhash222.js';
+      currentDate = '2026-11-29';
+      await act(async () => {
+        (docListeners['visibilitychange'] || []).forEach((cb) => cb());
+      });
+
+      await waitFor(() => {
+        expect(reloadMock).toHaveBeenCalledTimes(1);
+      });
+
+      await unmount();
+    } finally {
+      Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+      (global as any).document = originalDocument;
+      (global as any).window = originalWindow;
+      (global as any).sessionStorage = originalSessionStorage;
+    }
+  });
+
+  it('shows New version available banner on web when a newer bundle is live on initial load without forcing reload', async () => {
+    const originalOS = Platform.OS;
+    const originalDocument = (global as any).document;
+    const originalWindow = (global as any).window;
+    const reloadMock = jest.fn();
+
+    Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+    (global as any).document = {
+      visibilityState: 'visible',
+      querySelectorAll: jest.fn(() => [
+        { getAttribute: () => '/_expo/static/js/web/entry-oldhash111.js' },
+      ]),
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    };
+    (global as any).window = {
+      location: { origin: 'https://wordfrog.superjeffc.com', reload: reloadMock },
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    };
+
+    try {
+      await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+      global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/?t=')) {
+          return {
+            ok: true,
+            text: async () =>
+              '<script defer src="/_expo/static/js/web/entry-newhash222.js"></script>',
+          };
+        }
+        if (url.includes('/version.json')) {
+          return { ok: true, json: async () => ({ version: '1.0.9', webVersion: '1.1.0' }) };
+        }
+        if (url.includes('/getword?date=')) {
+          return { ok: true, json: async () => ({ word: 'water' }) };
+        }
+        if (url.includes('/leaderboard?date=')) {
+          return { ok: true, json: async () => ({ players: [] }) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      }) as any;
+
+      const { findByText, unmount } = await render(<App />);
+      await findByText('New version available');
+      expect(reloadMock).not.toHaveBeenCalled();
+
+      await unmount();
+    } finally {
+      Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+      (global as any).document = originalDocument;
+      (global as any).window = originalWindow;
+    }
+  });
 });

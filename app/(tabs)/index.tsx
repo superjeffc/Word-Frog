@@ -50,6 +50,8 @@ import {
 import {
   buildShareText,
   calculateScoreDetails,
+  detectNewerWebBuild,
+  extractExpoScriptPaths,
   formatElapsedTime,
   getTimeUntilLocalMidnight,
   isNewerVersion,
@@ -73,6 +75,8 @@ import { useAppTheme } from '@/hooks/theme-context';
 import { useSafeInsets } from '@/hooks/use-safe-insets';
 
 const HOME_SEO = <SeoHead {...ROUTE_SEO.home} />;
+const UPDATE_CHECK_THROTTLE_MS = 5 * 60 * 1000;
+const WEB_RELOAD_GUARD_KEY = 'wordfrog_reloaded_web_build';
 
 const EMPTY_STATS: ComputedPlayerStats = {
   gamesPlayed: 0,
@@ -160,6 +164,7 @@ export default function App() {
   const inFlightDateRef = useRef<string | null>(null);
   const loadRequestIdRef = useRef(0);
   const solvedCheckIdRef = useRef(0);
+  const lastUpdateCheckAtRef = useRef(0);
   const showRulesRef = useRef(false);
   const savedNameRef = useRef('');
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -434,19 +439,151 @@ export default function App() {
     }
   }, [checkIfAlreadySolved, refreshStats]);
 
+  const triggerGuardedWebReload = useCallback((buildKey: string): boolean => {
+    if (
+      Platform.OS !== 'web' ||
+      typeof window === 'undefined' ||
+      typeof window.location?.reload !== 'function'
+    ) {
+      return false;
+    }
+
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        if (sessionStorage.getItem(WEB_RELOAD_GUARD_KEY) === buildKey) {
+          return false;
+        }
+        sessionStorage.setItem(WEB_RELOAD_GUARD_KEY, buildKey);
+      }
+    } catch {
+      // Ignore storage access errors in restricted browsing modes
+    }
+
+    window.location.reload();
+    return true;
+  }, []);
+
+  const fetchAvailableUpdate = useCallback(
+    async ({ allowAutoReload = false, force = false } = {}): Promise<string | null> => {
+      const nowMs = Date.now();
+      if (!force && nowMs - lastUpdateCheckAtRef.current < UPDATE_CHECK_THROTTLE_MS) {
+        return null;
+      }
+      lastUpdateCheckAtRef.current = nowMs;
+
+      let detectedUpdate: string | null = null;
+
+      // 1. On web/PWA, compare live `/` Expo script bundle hashes against the running page
+      //    so long-lived suspended PWAs detect new deploys immediately even without a manual reload.
+      if (
+        Platform.OS === 'web' &&
+        typeof document !== 'undefined' &&
+        typeof document.querySelectorAll === 'function'
+      ) {
+        try {
+          const baseOrigin =
+            typeof window !== 'undefined' && window.location?.origin
+              ? window.location.origin
+              : 'https://wordfrog.superjeffc.com';
+          const loadedScriptPaths = Array.from(
+            document.querySelectorAll('script[src*="/_expo/static/js/web/"]')
+          )
+            .map((el) => {
+              const src = el.getAttribute('src') || '';
+              try {
+                return new URL(src, baseOrigin).pathname;
+              } catch {
+                return src;
+              }
+            })
+            .filter(Boolean);
+
+          if (loadedScriptPaths.length > 0) {
+            const htmlResponse = await fetch(`/?t=${Date.now()}`, {
+              method: 'GET',
+              cache: 'no-store',
+              headers: {
+                Accept: 'text/html',
+                'Cache-Control': 'no-cache',
+              },
+            });
+
+            if (htmlResponse.ok && typeof htmlResponse.text === 'function') {
+              const html = await htmlResponse.text();
+              const remoteScriptPaths = extractExpoScriptPaths(html);
+              const newerBuildSig = detectNewerWebBuild(loadedScriptPaths, remoteScriptPaths);
+
+              if (newerBuildSig) {
+                if (allowAutoReload && triggerGuardedWebReload(newerBuildSig)) {
+                  return null;
+                }
+                detectedUpdate = 'new';
+              }
+            }
+          }
+        } catch {
+          // Ignore transient network errors during web freshness check
+        }
+      }
+
+      // 2. Check version.json (web checks webVersion ?? version; native checks Play Store version)
+      const VERSION_CHECK_URL = 'https://wordfrog.superjeffc.com/version.json';
+      try {
+        const response = await fetch(`${VERSION_CHECK_URL}?t=${Date.now()}`, {
+          method: 'GET',
+          ...(Platform.OS === 'web' ? { cache: 'no-store' as RequestCache } : {}),
+          headers: {
+            Accept: 'application/json',
+            'Cache-Control': 'no-cache',
+          },
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          const remoteVersion =
+            Platform.OS === 'web'
+              ? String(data?.webVersion || data?.version || '')
+              : String(data?.version || '');
+
+          if (remoteVersion && isNewerVersion(remoteVersion, CURRENT_VERSION)) {
+            if (allowAutoReload && triggerGuardedWebReload(`v:${remoteVersion}`)) {
+              return null;
+            }
+            detectedUpdate = remoteVersion;
+          }
+        }
+      } catch (error) {
+        console.error('Version check failed:', error);
+      }
+
+      return detectedUpdate;
+    },
+    [triggerGuardedWebReload]
+  );
+
+  const applyDetectedUpdate = useCallback((nextUpdate: string | null) => {
+    if (!nextUpdate || !isMountedRef.current) return;
+    setUpdateVersion((prev) => (nextUpdate === 'new' ? prev || 'new' : nextUpdate));
+  }, []);
+
   const checkAndRefreshForNewDay = useCallback(() => {
     const today = getLocalDateString();
     if (loadedDateRef.current === today) {
       syncStoredPlayerName();
+      fetchAvailableUpdate({ allowAutoReload: false, force: false }).then(applyDetectedUpdate);
       return;
     }
     if (inFlightDateRef.current === today) {
       return;
     }
     const isInitial = !hasInitializedRef.current;
+    const isDayRollover = loadedDateRef.current !== null && loadedDateRef.current !== today;
     hasInitializedRef.current = true;
+    if (isDayRollover) {
+      fetchAvailableUpdate({ allowAutoReload: true, force: true }).then(applyDetectedUpdate);
+    }
     loadDailyPuzzle(today, { isInitial });
-  }, [loadDailyPuzzle, syncStoredPlayerName]);
+  }, [applyDetectedUpdate, fetchAvailableUpdate, loadDailyPuzzle, syncStoredPlayerName]);
 
   const handleRetryLoad = () => {
     setLoadError(false);
@@ -488,39 +625,23 @@ export default function App() {
   // Initial mount effect: Tracks mount lifecycle and checks for app updates once (semver-safe)
   useEffect(() => {
     isMountedRef.current = true;
+    let active = true;
 
-    async function versionCheck() {
-      const VERSION_CHECK_URL = 'https://wordfrog.superjeffc.com/version.json';
-
-      try {
-        const response = await fetch(`${VERSION_CHECK_URL}?t=${Date.now()}`, {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            'Cache-Control': 'no-cache',
-          },
-        });
-
-        const data = await response.json();
-
-        if (isMountedRef.current && data?.version && isNewerVersion(String(data.version), CURRENT_VERSION)) {
-          setUpdateVersion(String(data.version));
-        }
-      } catch (error) {
-        console.error('Version check failed:', error);
+    fetchAvailableUpdate({ allowAutoReload: false, force: true }).then((nextUpdate) => {
+      if (active) {
+        applyDetectedUpdate(nextUpdate);
       }
-    }
-
-    versionCheck();
+    });
 
     return () => {
+      active = false;
       isMountedRef.current = false;
       inFlightDateRef.current = null;
       if (!loadedDateRef.current) {
         hasInitializedRef.current = false;
       }
     };
-  }, []);
+  }, [applyDetectedUpdate, fetchAvailableUpdate]);
 
   // Load today's puzzle on first focus and refresh when returning across a daily reset
   useFocusEffect(
@@ -1249,7 +1370,11 @@ export default function App() {
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('keydown', handleKeyDown);
+      }
+    };
   });
 
   const openDefinition = (wordOverride?: string) => {
@@ -1314,7 +1439,9 @@ export default function App() {
         >
           <View style={styles.updateBannerInner}>
             <Text style={[styles.updateText, { color: palette.infoText }]}>
-              Update available (v{updateVersion})
+              {updateVersion === 'new'
+                ? 'New version available'
+                : `Update available (v${updateVersion})`}
             </Text>
             <View style={styles.updateActions}>
               <TouchableOpacity

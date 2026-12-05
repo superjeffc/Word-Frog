@@ -9,23 +9,56 @@ export interface WordLengthRange {
 
 export const WORD_LENGTH_FILTERS: WordLengthRange[] = [
   { key: 'any', label: 'Any' },
-  { key: 'short', label: '4–5', minLength: 4, maxLength: 5 },
-  { key: 'medium', label: '6–7', minLength: 6, maxLength: 7 },
-  { key: 'long', label: '8+', minLength: 8 },
+  { key: 'short', label: '5–6', minLength: 5, maxLength: 6 },
+  { key: 'medium', label: '7–8', minLength: 7, maxLength: 8 },
+  { key: 'long', label: '9+', minLength: 9 },
 ];
 
 export function matchesLengthFilter(word: string, filter: WordLengthFilter): boolean {
   const len = word.length;
   switch (filter) {
     case 'short':
-      return len >= 4 && len <= 5;
+      return len >= 5 && len <= 6;
     case 'medium':
-      return len >= 6 && len <= 7;
+      return len >= 7 && len <= 8;
     case 'long':
-      return len >= 8;
+      return len >= 9;
     default:
       return true;
   }
+}
+
+/**
+ * Extracts content-hashed Expo web script bundle paths from HTML markup.
+ */
+export function extractExpoScriptPaths(html: string): string[] {
+  const matches = html.match(/\/_expo\/static\/js\/web\/[^"'\s<>]+\.js/g);
+  if (!matches) return [];
+  return Array.from(new Set(matches)).sort();
+}
+
+/**
+ * Compares currently loaded Expo web script paths against freshly fetched `/` HTML
+ * script paths to detect whether a newer web deployment is live.
+ * Returns a stable signature for the newer deploy, or null if up to date (or not a static Expo build).
+ */
+export function detectNewerWebBuild(
+  loadedScriptPaths: string[],
+  remoteScriptPaths: string[]
+): string | null {
+  if (loadedScriptPaths.length === 0 || remoteScriptPaths.length === 0) {
+    return null;
+  }
+  const loadedSet = new Set(loadedScriptPaths);
+  const stripHash = (path: string) => path.replace(/-[^-/.]+\.js$/i, '');
+  const loadedPrefixes = new Set(loadedScriptPaths.map(stripHash));
+
+  const hasChangedBundle = remoteScriptPaths.some((remotePath) => {
+    const prefix = stripHash(remotePath);
+    return loadedPrefixes.has(prefix) && !loadedSet.has(remotePath);
+  });
+
+  return hasChangedBundle ? remoteScriptPaths.join('|') : null;
 }
 
 /**

@@ -2,12 +2,15 @@ import {
   buildLeapProgressBar,
   buildShareText,
   calculateScoreDetails,
+  detectNewerWebBuild,
+  extractExpoScriptPaths,
   formatDisplayDate,
   formatElapsedTime,
   getTimeUntilLocalMidnight,
   isNewerVersion,
   matchesLengthFilter,
   resolveLeaderboardSolveDetails,
+  WORD_LENGTH_FILTERS,
 } from '../game-utils';
 
 describe('game-utils', () => {
@@ -79,15 +82,75 @@ describe('game-utils', () => {
     });
   });
 
-  describe('matchesLengthFilter', () => {
-    it('filters short, medium, long, and any lengths accurately', () => {
-      expect(matchesLengthFilter('FROG', 'short')).toBe(true);
+  describe('matchesLengthFilter & WORD_LENGTH_FILTERS', () => {
+    it('exposes 5+ letter filter buckets matching the actual word pool', () => {
+      expect(WORD_LENGTH_FILTERS).toEqual([
+        { key: 'any', label: 'Any' },
+        { key: 'short', label: '5–6', minLength: 5, maxLength: 6 },
+        { key: 'medium', label: '7–8', minLength: 7, maxLength: 8 },
+        { key: 'long', label: '9+', minLength: 9 },
+      ]);
+    });
+
+    it('filters short (5-6), medium (7-8), long (9+), and any lengths accurately', () => {
+      expect(matchesLengthFilter('FROG', 'short')).toBe(false);
       expect(matchesLengthFilter('WATER', 'short')).toBe(true);
-      expect(matchesLengthFilter('PLANET', 'short')).toBe(false);
-      expect(matchesLengthFilter('PLANET', 'medium')).toBe(true);
+      expect(matchesLengthFilter('PLANET', 'short')).toBe(true);
+      expect(matchesLengthFilter('TADPOLE', 'short')).toBe(false);
+
+      expect(matchesLengthFilter('PLANET', 'medium')).toBe(false);
       expect(matchesLengthFilter('TADPOLE', 'medium')).toBe(true);
+      expect(matchesLengthFilter('SUNLIGHT', 'medium')).toBe(true);
+      expect(matchesLengthFilter('AMPHIBIAN', 'medium')).toBe(false);
+
+      expect(matchesLengthFilter('SUNLIGHT', 'long')).toBe(false);
       expect(matchesLengthFilter('AMPHIBIAN', 'long')).toBe(true);
-      expect(matchesLengthFilter('FROG', 'any')).toBe(true);
+      expect(matchesLengthFilter('WATER', 'any')).toBe(true);
+    });
+  });
+
+  describe('extractExpoScriptPaths & detectNewerWebBuild', () => {
+    it('extracts deduplicated, sorted Expo web bundle paths from HTML', () => {
+      const html = `
+        <link rel="preload" href="/_expo/static/js/web/entry-aaa111.js" />
+        <script defer src="/_expo/static/js/web/index-bbb222.js"></script>
+        <script defer src="/_expo/static/js/web/entry-aaa111.js"></script>
+      `;
+      expect(extractExpoScriptPaths(html)).toEqual([
+        '/_expo/static/js/web/entry-aaa111.js',
+        '/_expo/static/js/web/index-bbb222.js',
+      ]);
+    });
+
+    it('detects when a loaded Expo chunk hash changes in a newer deploy', () => {
+      const loaded = [
+        '/_expo/static/js/web/__common-1111aa.js',
+        '/_expo/static/js/web/entry-2222bb.js',
+        '/_expo/static/js/web/index-3333cc.js',
+      ];
+      expect(detectNewerWebBuild(loaded, [...loaded])).toBeNull();
+      expect(
+        detectNewerWebBuild(loaded, [
+          '/_expo/static/js/web/__common-1111aa.js',
+          '/_expo/static/js/web/entry-9999ff.js',
+          '/_expo/static/js/web/index-3333cc.js',
+        ])
+      ).toContain('entry-9999ff.js');
+    });
+
+    it('does not falsely trigger on unloaded route chunks when shared chunks match', () => {
+      const loadedFromPracticeRoute = [
+        '/_expo/static/js/web/__common-1111aa.js',
+        '/_expo/static/js/web/entry-2222bb.js',
+        '/_expo/static/js/web/practice-4444dd.js',
+      ];
+      const homeHtmlScripts = [
+        '/_expo/static/js/web/__common-1111aa.js',
+        '/_expo/static/js/web/entry-2222bb.js',
+        '/_expo/static/js/web/index-3333cc.js',
+      ];
+      expect(detectNewerWebBuild(loadedFromPracticeRoute, homeHtmlScripts)).toBeNull();
+      expect(detectNewerWebBuild([], homeHtmlScripts)).toBeNull();
     });
   });
 

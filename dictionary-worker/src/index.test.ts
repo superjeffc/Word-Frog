@@ -209,7 +209,7 @@ describe('Dictionary Worker', () => {
       expect(data.word).toBe('FROG'); // Mapped to uppercase
     });
 
-    it('returns a fallback word if fetch fails', async () => {
+    it('returns a 5+ letter fallback word if fetch fails', async () => {
       // Override the mock to throw for this test
       vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network Error')));
 
@@ -225,17 +225,19 @@ describe('Dictionary Worker', () => {
       expect(response.status).toBe(200);
       const data = await response.json() as any;
       expect(data.error).toBe('Failed to fetch random date word, using fallback');
-      const fallbacks = ["FROG", "LEAP", "POND", "TOAD", "WATER", "GREEN", "JUMP", "CROAK"];
+      const fallbacks = ["WATER", "GREEN", "CROAK", "MARSH", "RIVER", "LOTUS", "GARDEN", "PLANET"];
       expect(fallbacks).toContain(data.word);
+      expect(data.word.length).toBeGreaterThanOrEqual(5);
     });
 
-    it('filters random words by optional minLength and maxLength query parameters', async () => {
+    it('filters random words by optional minLength and maxLength query parameters across batches', async () => {
       let callCount = 0;
       vi.stubGlobal(
         'fetch',
         vi.fn().mockImplementation(async () => {
           callCount++;
-          const word = callCount === 1 ? 'frog' : 'planet';
+          // First 6 calls (batch 1) return 9-letter words; batch 2 hits a 5-letter word
+          const word = callCount <= 6 ? 'amphibian' : 'marsh';
           return new Response(JSON.stringify({ word }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
@@ -243,7 +245,7 @@ describe('Dictionary Worker', () => {
         })
       );
 
-      const request = new Request('http://localhost/random?minLength=6&maxLength=7', {
+      const request = new Request('http://localhost/random?minLength=5&maxLength=6', {
         method: 'GET',
         headers: { Origin: MOCK_ORIGIN },
       });
@@ -254,7 +256,8 @@ describe('Dictionary Worker', () => {
 
       expect(response.status).toBe(200);
       const data = (await response.json()) as any;
-      expect(data.word).toBe('PLANET');
+      expect(data.word).toBe('MARSH');
+      expect(callCount).toBe(12);
     });
   });
 

@@ -64,35 +64,63 @@ describe('getRandomWord', () => {
   });
 
   it('passes length query params when a word length filter is selected', async () => {
-    const mockFetch = jest.fn().mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ word: 'planet' }),
-    });
+    const mockFetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ word: 'planet' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ word: 'tadpole' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ word: 'amphibian' }),
+      });
     global.fetch = mockFetch as any;
 
-    const result = await getRandomWord('medium');
-    expect(result).toBe('PLANET');
-    expect(mockFetch).toHaveBeenCalledWith(
-      'https://word-frog-dictionary-api.superjeffc.workers.dev/random?minLength=6&maxLength=7'
+    expect(await getRandomWord('short')).toBe('PLANET');
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      'https://word-frog-dictionary-api.superjeffc.workers.dev/random?minLength=5&maxLength=6'
+    );
+
+    expect(await getRandomWord('medium')).toBe('TADPOLE');
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      'https://word-frog-dictionary-api.superjeffc.workers.dev/random?minLength=7&maxLength=8'
+    );
+
+    expect(await getRandomWord('long')).toBe('AMPHIBIAN');
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      3,
+      'https://word-frog-dictionary-api.superjeffc.workers.dev/random?minLength=9'
     );
   });
 
-  it('returns a fallback word on network error', async () => {
+  it('returns a 5+ letter fallback word on network error', async () => {
     global.fetch = jest.fn().mockRejectedValueOnce(new Error('Network error')) as any;
 
     const result = await getRandomWord();
-    expect(['FROG', 'LEAP', 'POND', 'TOAD', 'WATER', 'GREEN', 'JUMP', 'CROAK']).toContain(result);
+    expect(['WATER', 'GREEN', 'CROAK', 'GARDEN', 'PLANET', 'MEADOW', 'TADPOLE', 'RAINBOW']).toContain(
+      result
+    );
+    expect(result.length).toBeGreaterThanOrEqual(5);
     expect(console.error).toHaveBeenCalled();
   });
 
-  it('returns a fallback word on non-ok status', async () => {
+  it('returns a 5+ letter fallback word on non-ok status', async () => {
     global.fetch = jest.fn().mockResolvedValueOnce({
       ok: false,
       status: 500,
     }) as any;
 
     const result = await getRandomWord();
-    expect(['FROG', 'LEAP', 'POND', 'TOAD', 'WATER', 'GREEN', 'JUMP', 'CROAK']).toContain(result);
+    expect(['WATER', 'GREEN', 'CROAK', 'GARDEN', 'PLANET', 'MEADOW', 'TADPOLE', 'RAINBOW']).toContain(
+      result
+    );
+    expect(result.length).toBeGreaterThanOrEqual(5);
     expect(console.error).toHaveBeenCalled();
   });
 });
@@ -120,6 +148,10 @@ describe('PracticeScreen UX flows', () => {
 
     const { findByText, getByTestId, getByText, queryByText } = await render(<PracticeScreen />);
     await findByText('6 letters. Starts with "P"');
+    expect(getByText('5–6')).toBeTruthy();
+    expect(getByText('7–8')).toBeTruthy();
+    expect(getByText('9+')).toBeTruthy();
+    expect(queryByText('4–5')).toBeNull();
 
     // Hint dialog in practice mode does not mention leaderboard rankings
     await fireEvent.press(getByText('GET HINT'));

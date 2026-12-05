@@ -23,7 +23,7 @@ export const ROUTE_SEO = {
   practice: {
     title: 'Practice Mode — Unlimited Word Puzzles | Word Frog',
     description:
-      'Sharpen your vocabulary in Word Frog Practice Mode! Play unlimited 4-to-8 letter random word puzzles, test prefix strategies, and master your turn efficiency.',
+      'Sharpen your vocabulary in Word Frog Practice Mode! Play unlimited 5+ letter random word puzzles, filter by word length, test prefix strategies, and master your turn efficiency.',
     canonicalUrl: `${SITE_URL}/practice`,
     robots: DEFAULT_ROBOTS,
   },
