@@ -3,7 +3,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 
-import { hasIdentitySolvedDate, LAST_FROG_NAME_KEY } from '@/constants/player-identity';
+import {
+  hasIdentitySolvedDate,
+  LAST_FROG_NAME_KEY,
+  PROFANITY_ERROR_MESSAGE,
+} from '@/constants/player-identity';
 import App from '../index';
 
 let mockFocusEffectCallback: (() => void | (() => void)) | null = null;
@@ -867,5 +871,103 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
       (global as any).document = originalDocument;
       (global as any).window = originalWindow;
     }
+  });
+
+  it('rejects profane usernames in NameModal before accepting them', async () => {
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByTestId, findByText, getByPlaceholderText, getByTestId, getByText } =
+      await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+    // Close initial rules modal
+    await fireEvent.press(getByTestId('rules-modal-close-btn'));
+
+    await fireEvent.press(getByText('Setup Name'));
+    await fireEvent.changeText(getByPlaceholderText('Enter Name (max 12 chars)'), 'Sh1tHead');
+    await fireEvent.press(getByText('SAVE'));
+
+    expect(await findByTestId('name-modal-error')).toBeTruthy();
+    expect(getByText(PROFANITY_ERROR_MESSAGE)).toBeTruthy();
+    expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toBeNull();
+
+    // Changing to a clean name succeeds
+    await fireEvent.changeText(getByPlaceholderText('Enter Name (max 12 chars)'), 'Cassie');
+    await fireEvent.press(getByText('SAVE'));
+
+    await waitFor(async () => {
+      expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toMatch(/^Cassie#[A-Z0-9]{6}$/);
+    });
+  });
+
+  it('rejects profane usernames on the win-screen leaderboard form before calling /submit', async () => {
+    const submittedPayloads: any[] = [];
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+      onSubmit: (body) => submittedPayloads.push(body),
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByTestId, findByText, getByPlaceholderText, getByTestId, getByText } =
+      await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+    await fireEvent.press(getByTestId('rules-modal-close-btn'));
+
+    // Solve the word without a saved name (triggers 1 anonymous UUID autoSubmitScore)
+    await fireEvent.press(getByText('R'));
+    await fireEvent.press(getByText('O'));
+    await fireEvent.press(getByText('G'));
+    await fireEvent.press(getByText('ENTER'));
+
+    await findByText('SUBMIT SCORE');
+    await waitFor(() => {
+      expect(submittedPayloads).toHaveLength(1);
+    });
+
+    // Attempt to submit a profane name -> blocked client-side without calling /submit
+    await fireEvent.changeText(getByPlaceholderText('Enter Name for Leaderboard'), 'f.u.c.k');
+    await fireEvent.press(getByText('SUBMIT SCORE'));
+
+    expect(await findByTestId('leaderboard-name-error')).toBeTruthy();
+    expect(submittedPayloads).toHaveLength(1);
+    expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toBeNull();
+
+    // Switch to a clean name and submit -> calls /submit and saves name
+    await fireEvent.changeText(getByPlaceholderText('Enter Name for Leaderboard'), 'Peacock');
+    await fireEvent.press(getByText('SUBMIT SCORE'));
+
+    await waitFor(() => {
+      expect(submittedPayloads).toHaveLength(2);
+    });
+    expect(submittedPayloads[1].username).toMatch(/^Peacock#[A-Z0-9]{6}$/);
+  });
+
+  it('clears a legacy profane saved name on solve instead of auto-submitting profanity', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Asshole#OLD123');
+    const submittedPayloads: any[] = [];
+    const mockFetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+      onSubmit: (body) => submittedPayloads.push(body),
+    });
+    global.fetch = mockFetch as any;
+
+    const { findByTestId, findByText, getByText } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+
+    await fireEvent.press(getByText('R'));
+    await fireEvent.press(getByText('O'));
+    await fireEvent.press(getByText('G'));
+    await fireEvent.press(getByText('ENTER'));
+
+    await findByText('SUBMIT SCORE');
+    expect(await findByTestId('leaderboard-name-error')).toBeTruthy();
+    await waitFor(() => {
+      expect(submittedPayloads).toHaveLength(1);
+    });
+    // Submitted anonymously with UUID instead of the profane saved name
+    expect(submittedPayloads[0].username).toBe('11111111-1111-1111-1111-111111111111');
+    expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toBeNull();
   });
 });

@@ -103,7 +103,14 @@ function NameModalForm({
         />
 
         {errorText ? (
-          <Text style={[styles.errorText, { color: palette.errorText }]}>{errorText}</Text>
+          <Text
+            style={[styles.errorText, { color: palette.errorText }]}
+            testID="name-modal-error"
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+          >
+            {errorText}
+          </Text>
         ) : null}
 
         <View style={styles.buttonsRow}>

@@ -1,3 +1,8 @@
+import {
+  containsProfanity,
+  PROFANITY_ERROR_MESSAGE,
+} from "../../constants/profanity-filter";
+
 export interface Env {
   DB: D1Database;
   STATS_KV: KVNamespace;
@@ -186,12 +191,65 @@ export default {
         const cleanHints = parseOptionalNonNegativeInt(hints, 50);
 
         // 1. Validation: Clean the name OR validate UUID (allowing # for character tags)
+        const rawUsername = typeof username === "string" ? username.trim() : "";
         let cleanName: string;
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(username);
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawUsername);
         if (isUuid) {
-          cleanName = username;
+          cleanName = rawUsername;
         } else {
-          cleanName = (username || "").replace(/[^a-zA-Z0-9 #]/g, "").trim().substring(0, 20);
+          const tagMatch = rawUsername.match(/^(.*?)#([A-Za-z0-9]{6})$/);
+          const rawBaseName = tagMatch ? tagMatch[1].trim() : rawUsername;
+          const rawTag = tagMatch ? tagMatch[2].toUpperCase() : "";
+
+          if (!rawBaseName) {
+            return new Response(JSON.stringify({ error: "Invalid name" }), { status: 400, headers });
+          }
+
+          // Check profanity before stripping symbols so obfuscations like "$h!t" or "a$$" are rejected
+          if (containsProfanity(rawBaseName)) {
+            return new Response(
+              JSON.stringify({ error: PROFANITY_ERROR_MESSAGE, code: "PROFANITY_NOT_ALLOWED" }),
+              { status: 400, headers }
+            );
+          }
+
+          const cleanBase = rawBaseName.replace(/[^a-zA-Z0-9 ]/g, "").trim();
+          if (!cleanBase) {
+            return new Response(JSON.stringify({ error: "Invalid name" }), { status: 400, headers });
+          }
+
+          if (containsProfanity(cleanBase)) {
+            return new Response(
+              JSON.stringify({ error: PROFANITY_ERROR_MESSAGE, code: "PROFANITY_NOT_ALLOWED" }),
+              { status: 400, headers }
+            );
+          }
+
+          if (rawTag) {
+            const boundedBase = cleanBase.substring(0, 13).trim();
+            if (!boundedBase) {
+              return new Response(JSON.stringify({ error: "Invalid name" }), { status: 400, headers });
+            }
+            if (boundedBase !== cleanBase && containsProfanity(boundedBase)) {
+              return new Response(
+                JSON.stringify({ error: PROFANITY_ERROR_MESSAGE, code: "PROFANITY_NOT_ALLOWED" }),
+                { status: 400, headers }
+              );
+            }
+            cleanName = `${boundedBase}#${rawTag}`;
+          } else {
+            const boundedBase = cleanBase.substring(0, 20).trim();
+            if (!boundedBase) {
+              return new Response(JSON.stringify({ error: "Invalid name" }), { status: 400, headers });
+            }
+            if (boundedBase !== cleanBase && containsProfanity(boundedBase)) {
+              return new Response(
+                JSON.stringify({ error: PROFANITY_ERROR_MESSAGE, code: "PROFANITY_NOT_ALLOWED" }),
+                { status: 400, headers }
+              );
+            }
+            cleanName = boundedBase;
+          }
         }
         if (!cleanName) {
           return new Response(JSON.stringify({ error: "Invalid name" }), { status: 400, headers });

@@ -2,6 +2,10 @@ import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fireEvent, render } from '@testing-library/react-native';
 
+import {
+  LAST_FROG_NAME_KEY,
+  PROFANITY_ERROR_MESSAGE,
+} from '@/constants/player-identity';
 import PracticeScreen, { getRandomWord } from '../practice';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -195,5 +199,26 @@ describe('PracticeScreen UX flows', () => {
     expect(getByLabelText('Letter 1: P, revealed')).toBeTruthy();
     expect(getByLabelText('Letter 2: blank, active')).toBeTruthy();
     expect(queryByTestId('clear-guess-btn')).toBeNull();
+  });
+
+  it('rejects profane usernames in Practice mode NameModal', async () => {
+    await AsyncStorage.clear();
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ word: 'planet' }),
+    }) as any;
+
+    const { findByTestId, findByText, getByPlaceholderText, getByText } = await render(
+      <PracticeScreen />
+    );
+    await findByText('6 letters. Starts with "P"');
+
+    await fireEvent.press(getByText('Setup Name'));
+    await fireEvent.changeText(getByPlaceholderText('Enter Name (max 12 chars)'), 'b1tch');
+    await fireEvent.press(getByText('SAVE'));
+
+    expect(await findByTestId('name-modal-error')).toBeTruthy();
+    expect(getByText(PROFANITY_ERROR_MESSAGE)).toBeTruthy();
+    expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toBeNull();
   });
 });

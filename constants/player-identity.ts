@@ -1,5 +1,21 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import {
+  containsProfanity,
+  INVALID_NAME_ERROR_MESSAGE,
+  PROFANITY_ERROR_MESSAGE,
+  validateUsername,
+  type UsernameValidationResult,
+} from './profanity-filter';
+
+export {
+  containsProfanity,
+  INVALID_NAME_ERROR_MESSAGE,
+  PROFANITY_ERROR_MESSAGE,
+  validateUsername as validatePlayerName,
+  type UsernameValidationResult,
+};
+
 export const LAST_FROG_NAME_KEY = 'last_frog_name';
 export const FROG_NAME_TAGS_KEY = 'frog_name_tags';
 export const SOLVED_DATES_BY_IDENTITY_KEY = 'solved_dates_by_identity';
@@ -13,8 +29,14 @@ export type ParsedPlayerIdentity = {
 export const generateAlphanumericSuffix = (): string => {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
   let result = '';
-  for (let i = 0; i < 6; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  for (let attempt = 0; attempt < 10; attempt++) {
+    result = '';
+    for (let i = 0; i < 6; i++) {
+      result += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    if (!containsProfanity(result)) {
+      return result;
+    }
   }
   return result;
 };
@@ -183,22 +205,12 @@ export const resolvePlayerName = async (
   const trimmed = rawInput.trim();
   if (!trimmed) return null;
 
-  let baseName = trimmed;
-  let explicitSuffix = '';
+  const validation = validateUsername(trimmed);
+  if (!validation.ok) return null;
 
-  if (trimmed.includes('#')) {
-    const [rawBase, rawTag = ''] = trimmed.split('#');
-    baseName = rawBase.trim();
-    explicitSuffix = rawTag.trim();
-  }
-
-  if (!baseName) return null;
-
-  if (baseName.length > 12) {
-    baseName = baseName.slice(0, 12).trim();
-  }
-
-  if (!baseName) return null;
+  const { baseName } = validation;
+  const tagMatch = trimmed.match(/^.*?#([A-Za-z0-9]{6})$/);
+  const explicitSuffix = tagMatch ? tagMatch[1].trim() : '';
 
   const normalizedKey = baseName.toLowerCase();
   const [storedTags, previousSaved] = await Promise.all([

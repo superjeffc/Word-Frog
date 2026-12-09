@@ -13,8 +13,10 @@ import {
   LEGACY_LAST_SOLVED_DATE_KEY,
   markIdentitySolvedDate,
   parsePlayerIdentity,
+  PROFANITY_ERROR_MESSAGE,
   resolvePlayerName,
   saveActivePlayerName,
+  validatePlayerName,
 } from '../player-identity';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -87,6 +89,22 @@ describe('player-identity', () => {
       const resolved = await resolvePlayerName('JEFFREY');
       expect(resolved?.baseName).toBe('JEFFREY');
       expect(resolved?.finalName).toMatch(/^JEFFREY#[A-Z0-9]{6}$/);
+    });
+
+    it('rejects profane names in validatePlayerName and resolvePlayerName', async () => {
+      expect(validatePlayerName('sh1t')).toEqual({
+        ok: false,
+        reason: 'profanity',
+        message: PROFANITY_ERROR_MESSAGE,
+      });
+      expect(await resolvePlayerName('fuck')).toBeNull();
+      expect(await resolvePlayerName('b1tch')).toBeNull();
+      expect(await resolvePlayerName('f#uck')).toBeNull();
+
+      // Clean Scunthorpe names still resolve normally
+      const cassie = await resolvePlayerName('Cassie');
+      expect(cassie?.baseName).toBe('Cassie');
+      expect(cassie?.finalName).toMatch(/^Cassie#[A-Z0-9]{6}$/);
     });
   });
 

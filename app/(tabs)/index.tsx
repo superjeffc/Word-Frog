@@ -65,8 +65,10 @@ import {
   hasIdentitySolvedDate,
   isSamePlayerIdentity,
   markIdentitySolvedDate,
+  PROFANITY_ERROR_MESSAGE,
   resolvePlayerName,
   saveActivePlayerName,
+  validatePlayerName,
 } from '@/constants/player-identity';
 import { ROUTE_SEO } from '@/constants/seo';
 import { MAX_CONTENT_WIDTH } from '@/constants/theme';
@@ -130,6 +132,7 @@ export default function App() {
   const [startTime, setStartTime] = useState<Date | null>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [leaderboardName, setLeaderboardName] = useState('');
+  const [leaderboardNameError, setLeaderboardNameError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [submissionId, setSubmissionId] = useState<string | null>(null);
@@ -330,6 +333,7 @@ export default function App() {
           setIsValidating(false);
           setIsSubmitting(false);
           setHasSubmitted(false);
+          setLeaderboardNameError(null);
           setSubmissionId(null);
           setRejectedWord(null);
           setShowWordRequestModal(false);
@@ -356,6 +360,7 @@ export default function App() {
           setIsValidating(false);
           setIsSubmitting(false);
           setHasSubmitted(false);
+          setLeaderboardNameError(null);
           setSubmissionId(null);
           setHintCount(0);
           setHintedLettersCount(0);
@@ -734,6 +739,11 @@ export default function App() {
   };
 
   const handleSaveName = async (rawName: string): Promise<string | null> => {
+    const validation = validatePlayerName(rawName);
+    if (!validation.ok) {
+      return validation.message;
+    }
+
     const resolved = await resolvePlayerName(rawName);
     if (!resolved) {
       return 'Please enter a valid name.';
@@ -743,6 +753,7 @@ export default function App() {
     savedNameRef.current = resolved.finalName;
     setSavedName(resolved.finalName);
     setLeaderboardName(resolved.baseName);
+    setLeaderboardNameError(null);
     setShowNameModal(false);
     const activeDate = loadedDateRef.current || getLocalDateString();
     await Promise.all([
@@ -867,6 +878,19 @@ export default function App() {
       }
 
       if (
+        response.status === 400 &&
+        (result.code === 'PROFANITY_NOT_ALLOWED' || result.error === 'Invalid name')
+      ) {
+        const msg = result.error || PROFANITY_ERROR_MESSAGE;
+        showToast(msg, 'warning');
+        setLeaderboardNameError(msg);
+        setHasSubmitted(false);
+        savedNameRef.current = '';
+        setSavedName('');
+        setLeaderboardName('');
+        await clearActivePlayerName();
+        autoSubmitScore(finalScore, id, localDate, stats);
+      } else if (
         response.status === 409 ||
         (response.status === 400 && result.error === 'Submission failed')
       ) {
@@ -900,9 +924,25 @@ export default function App() {
   };
 
   const submitToLeaderboard = async () => {
+    setLeaderboardNameError(null);
+    const validation = validatePlayerName(leaderboardName);
+    if (!validation.ok) {
+      hapticError();
+      const msg =
+        validation.reason === 'empty'
+          ? 'Please enter a name for the leaderboard.'
+          : validation.message;
+      setLeaderboardNameError(msg);
+      showToast(msg, 'warning');
+      return;
+    }
+
     const resolved = await resolvePlayerName(leaderboardName);
     if (!resolved) {
-      showToast('Please enter a name for the leaderboard.', 'warning');
+      hapticError();
+      const msg = 'Please enter a name for the leaderboard.';
+      setLeaderboardNameError(msg);
+      showToast(msg, 'warning');
       return;
     }
 
@@ -962,12 +1002,21 @@ export default function App() {
       }
 
       if (
+        response.status === 400 &&
+        (result.code === 'PROFANITY_NOT_ALLOWED' || result.error === 'Invalid name')
+      ) {
+        hapticError();
+        const msg = result.error || PROFANITY_ERROR_MESSAGE;
+        setLeaderboardNameError(msg);
+        showToast(msg, 'warning');
+      } else if (
         response.status === 409 ||
         (response.status === 400 && result.error === 'Submission failed')
       ) {
         showToast('Someone already used that name today! Try another.', 'warning');
       } else if (response.ok) {
         setHasSubmitted(true);
+        setLeaderboardNameError(null);
         await saveActivePlayerName(finalName);
         await markIdentitySolvedDate(finalName, localDate);
         const summary: DailyCompletionSummary = {
@@ -1244,7 +1293,7 @@ export default function App() {
         hints: hintCount,
       };
 
-      if (savedName) {
+      if (savedName && validatePlayerName(savedName).ok) {
         try {
           await markIdentitySolvedDate(savedName, submitPuzzleDate);
         } catch (err) {
@@ -1252,6 +1301,15 @@ export default function App() {
         }
         autoSubmitWithSavedName(savedName, scoreInfo.scoreRaw, newId, submitPuzzleDate, submitStats);
       } else {
+        if (savedName) {
+          await clearActivePlayerName();
+          savedNameRef.current = '';
+          setSavedName('');
+          setLeaderboardName('');
+          const msg = 'Your saved name is not allowed. Please choose another.';
+          setLeaderboardNameError(msg);
+          showToast(msg, 'warning');
+        }
         autoSubmitScore(scoreInfo.scoreRaw, newId, submitPuzzleDate, submitStats);
       }
 
@@ -1693,17 +1751,32 @@ export default function App() {
                             styles.leaderboardInput,
                             {
                               backgroundColor: palette.inputBg,
-                              borderColor: palette.inputBorder,
+                              borderColor: leaderboardNameError
+                                ? palette.errorBorder
+                                : palette.inputBorder,
                               color: palette.inputText,
                             },
                           ]}
                           placeholder="Enter Name for Leaderboard"
                           placeholderTextColor={palette.inputPlaceholder}
                           value={leaderboardName}
-                          onChangeText={(val) => setLeaderboardName(val.replace(/#/g, ''))}
+                          onChangeText={(val) => {
+                            setLeaderboardName(val.replace(/#/g, ''));
+                            if (leaderboardNameError) setLeaderboardNameError(null);
+                          }}
                           maxLength={12}
                           onSubmitEditing={submitToLeaderboard}
                         />
+                        {leaderboardNameError ? (
+                          <Text
+                            style={[styles.leaderboardErrorText, { color: palette.errorText }]}
+                            testID="leaderboard-name-error"
+                            accessibilityRole="alert"
+                            accessibilityLiveRegion="polite"
+                          >
+                            {leaderboardNameError}
+                          </Text>
+                        ) : null}
                         <TouchableOpacity
                           style={[
                             styles.submitBtn,
@@ -2156,6 +2229,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 10,
     fontWeight: '700',
+  },
+  leaderboardErrorText: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: -4,
+    marginBottom: 10,
+    textAlign: 'center',
   },
   submitBtn: {
     paddingVertical: 12,

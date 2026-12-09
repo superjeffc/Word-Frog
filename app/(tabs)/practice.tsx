@@ -51,6 +51,7 @@ import {
   getCleanName,
   resolvePlayerName,
   saveActivePlayerName,
+  validatePlayerName,
 } from '@/constants/player-identity';
 import { ROUTE_SEO } from '@/constants/seo';
 import { MAX_CONTENT_WIDTH } from '@/constants/theme';
@@ -283,6 +284,10 @@ export default function PracticeScreen() {
   };
 
   const handleSaveName = async (rawName: string): Promise<string | null> => {
+    const validation = validatePlayerName(rawName);
+    if (!validation.ok) {
+      return validation.message;
+    }
     const resolved = await resolvePlayerName(rawName);
     if (!resolved) {
       return 'Please enter a valid name.';
