@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/hooks/theme-context';
 import { ThemePreferenceProvider } from '@/hooks/theme-provider';
+import { useWebSessionFreshness } from '@/hooks/use-web-session-freshness';
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -13,6 +14,7 @@ export const unstable_settings = {
 
 function RootNavigator() {
   const { scheme, palette } = useAppTheme();
+  useWebSessionFreshness();
 
   const navigationTheme =
     scheme === 'dark'

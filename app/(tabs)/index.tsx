@@ -50,8 +50,6 @@ import {
 import {
   buildShareText,
   calculateScoreDetails,
-  detectNewerWebBuild,
-  extractExpoScriptPaths,
   formatElapsedTime,
   getTimeUntilLocalMidnight,
   isNewerVersion,
@@ -73,12 +71,13 @@ import {
 import { ROUTE_SEO } from '@/constants/seo';
 import { MAX_CONTENT_WIDTH } from '@/constants/theme';
 import { CURRENT_VERSION } from '@/constants/version';
+import { checkForNewerWebBuild, triggerGuardedWebReload } from '@/constants/web-freshness';
 import { useAppTheme } from '@/hooks/theme-context';
 import { useSafeInsets } from '@/hooks/use-safe-insets';
 
 const HOME_SEO = <SeoHead {...ROUTE_SEO.home} />;
 const UPDATE_CHECK_THROTTLE_MS = 5 * 60 * 1000;
-const WEB_RELOAD_GUARD_KEY = 'wordfrog_reloaded_web_build';
+const WORD_FETCH_TIMEOUT_MS = 10000;
 
 const EMPTY_STATS: ComputedPlayerStats = {
   gamesPlayed: 0,
@@ -95,9 +94,14 @@ export const getLocalDateString = () => new Date().toLocaleDateString('en-CA');
 export const getWordOfTheDay = async (localDate: string = getLocalDateString()) => {
   const API_URL = 'https://wordfrogwordoftheday.superjeffc.com';
   const endpoint = `/getword?date=${localDate}`;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), WORD_FETCH_TIMEOUT_MS) : null;
 
   try {
-    const response = await fetch(`${API_URL}${endpoint}`);
+    const response = await fetch(`${API_URL}${endpoint}`, {
+      ...(controller ? { signal: controller.signal } : {}),
+      ...(Platform.OS === 'web' ? { cache: 'no-store' as RequestCache } : {}),
+    });
 
     if (!response.ok) {
       throw new Error(`Server responded with status: ${response.status}`);
@@ -107,6 +111,10 @@ export const getWordOfTheDay = async (localDate: string = getLocalDateString()) 
     return json.word.toUpperCase();
   } catch (error) {
     console.error('Error fetching word of the day:', error);
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
   }
 };
 
@@ -444,30 +452,6 @@ export default function App() {
     }
   }, [checkIfAlreadySolved, refreshStats]);
 
-  const triggerGuardedWebReload = useCallback((buildKey: string): boolean => {
-    if (
-      Platform.OS !== 'web' ||
-      typeof window === 'undefined' ||
-      typeof window.location?.reload !== 'function'
-    ) {
-      return false;
-    }
-
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        if (sessionStorage.getItem(WEB_RELOAD_GUARD_KEY) === buildKey) {
-          return false;
-        }
-        sessionStorage.setItem(WEB_RELOAD_GUARD_KEY, buildKey);
-      }
-    } catch {
-      // Ignore storage access errors in restricted browsing modes
-    }
-
-    window.location.reload();
-    return true;
-  }, []);
-
   const fetchAvailableUpdate = useCallback(
     async ({ allowAutoReload = false, force = false } = {}): Promise<string | null> => {
       const nowMs = Date.now();
@@ -480,54 +464,13 @@ export default function App() {
 
       // 1. On web/PWA, compare live `/` Expo script bundle hashes against the running page
       //    so long-lived suspended PWAs detect new deploys immediately even without a manual reload.
-      if (
-        Platform.OS === 'web' &&
-        typeof document !== 'undefined' &&
-        typeof document.querySelectorAll === 'function'
-      ) {
-        try {
-          const baseOrigin =
-            typeof window !== 'undefined' && window.location?.origin
-              ? window.location.origin
-              : 'https://wordfrog.superjeffc.com';
-          const loadedScriptPaths = Array.from(
-            document.querySelectorAll('script[src*="/_expo/static/js/web/"]')
-          )
-            .map((el) => {
-              const src = el.getAttribute('src') || '';
-              try {
-                return new URL(src, baseOrigin).pathname;
-              } catch {
-                return src;
-              }
-            })
-            .filter(Boolean);
-
-          if (loadedScriptPaths.length > 0) {
-            const htmlResponse = await fetch(`/?t=${Date.now()}`, {
-              method: 'GET',
-              cache: 'no-store',
-              headers: {
-                Accept: 'text/html',
-                'Cache-Control': 'no-cache',
-              },
-            });
-
-            if (htmlResponse.ok && typeof htmlResponse.text === 'function') {
-              const html = await htmlResponse.text();
-              const remoteScriptPaths = extractExpoScriptPaths(html);
-              const newerBuildSig = detectNewerWebBuild(loadedScriptPaths, remoteScriptPaths);
-
-              if (newerBuildSig) {
-                if (allowAutoReload && triggerGuardedWebReload(newerBuildSig)) {
-                  return null;
-                }
-                detectedUpdate = 'new';
-              }
-            }
+      if (Platform.OS === 'web') {
+        const newerBuildSig = await checkForNewerWebBuild();
+        if (newerBuildSig) {
+          if (allowAutoReload && triggerGuardedWebReload(newerBuildSig)) {
+            return null;
           }
-        } catch {
-          // Ignore transient network errors during web freshness check
+          detectedUpdate = 'new';
         }
       }
 
@@ -563,7 +506,7 @@ export default function App() {
 
       return detectedUpdate;
     },
-    [triggerGuardedWebReload]
+    []
   );
 
   const applyDetectedUpdate = useCallback((nextUpdate: string | null) => {
@@ -664,7 +607,9 @@ export default function App() {
           document.addEventListener('visibilitychange', handleVisibilityOrFocus);
         }
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('pageshow', handleVisibilityOrFocus);
           window.addEventListener('focus', handleVisibilityOrFocus);
+          window.addEventListener('online', handleVisibilityOrFocus);
         }
 
         return () => {
@@ -672,7 +617,9 @@ export default function App() {
             document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
           }
           if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('pageshow', handleVisibilityOrFocus);
             window.removeEventListener('focus', handleVisibilityOrFocus);
+            window.removeEventListener('online', handleVisibilityOrFocus);
           }
         };
       }

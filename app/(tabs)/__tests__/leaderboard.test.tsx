@@ -1,6 +1,7 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import {
   clearActivePlayerName,
@@ -175,5 +176,140 @@ describe('LeaderboardScreen player identity matching', () => {
     expect(await findByText('2')).toBeTruthy();
     expect(await findByText('9s')).toBeTruthy();
     expect(await findByText('Estimated from score (older app submission)')).toBeTruthy();
+  });
+
+  it('aborts a stalled leaderboard fetch after timeout instead of spinning forever', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    global.fetch = jest.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+        })
+    ) as any;
+
+    try {
+      const { findByTestId, findByText, unmount } = await render(<LeaderboardScreen />);
+
+      await act(async () => {
+        jest.advanceTimersByTime(10000);
+      });
+
+      await findByTestId('leaderboard-error-state');
+      expect(await findByText('TRY AGAIN')).toBeTruthy();
+      await unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('allows tapping Refresh while loading to abort a stuck request and load fresh scores', async () => {
+    let callCount = 0;
+    let firstAborted = false;
+
+    global.fetch = jest.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            firstAborted = true;
+            reject(new Error('Aborted'));
+          });
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          players: [{ username: 'Recovered#WIN123', score: 405.12, turns: 2, elapsed_seconds: 12, hints: 0 }],
+          stats: { total_today: 1, total_all_time: 11 },
+        }),
+      });
+    }) as any;
+
+    const { getByTestId, findByText, unmount } = await render(<LeaderboardScreen />);
+
+    await waitFor(() => {
+      expect(callCount).toBe(1);
+    });
+
+    await fireEvent.press(getByTestId('leaderboard-refresh-btn'));
+
+    expect(firstAborted).toBe(true);
+    expect(await findByText('Recovered')).toBeTruthy();
+    await unmount();
+  });
+
+  it('recovers a stalled or outdated leaderboard on web visibilitychange resume', async () => {
+    const originalOS = Platform.OS;
+    const originalDocument = (global as any).document;
+    const originalWindow = (global as any).window;
+    const docListeners: Record<string, (() => void)[]> = {};
+    const winListeners: Record<string, ((e?: any) => void)[]> = {};
+
+    let nowMs = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => nowMs);
+
+    Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+    (global as any).document = {
+      visibilityState: 'visible',
+      addEventListener: jest.fn((event: string, cb: () => void) => {
+        docListeners[event] = [...(docListeners[event] || []), cb];
+      }),
+      removeEventListener: jest.fn((event: string, cb: () => void) => {
+        docListeners[event] = (docListeners[event] || []).filter((item) => item !== cb);
+      }),
+    };
+    (global as any).window = {
+      addEventListener: jest.fn((event: string, cb: (e?: any) => void) => {
+        winListeners[event] = [...(winListeners[event] || []), cb];
+      }),
+      removeEventListener: jest.fn((event: string, cb: (e?: any) => void) => {
+        winListeners[event] = (winListeners[event] || []).filter((item) => item !== cb);
+      }),
+    };
+
+    let callCount = 0;
+    let firstAborted = false;
+    global.fetch = jest.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            firstAborted = true;
+            reject(new Error('Aborted'));
+          });
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          players: [{ username: 'ResumedFrog#ABC123', score: 310.0, turns: 3, elapsed_seconds: 20, hints: 0 }],
+          stats: { total_today: 1, total_all_time: 12 },
+        }),
+      });
+    }) as any;
+
+    try {
+      const { findByText, unmount } = await render(<LeaderboardScreen />);
+
+      await waitFor(() => {
+        expect(callCount).toBe(1);
+      });
+
+      // Simulate hours passing in background, then user reopens PWA on Leaderboard
+      nowMs += 3 * 60 * 60 * 1000;
+      await act(async () => {
+        (docListeners['visibilitychange'] || []).forEach((cb) => cb());
+      });
+
+      expect(firstAborted).toBe(true);
+      expect(await findByText('ResumedFrog')).toBeTruthy();
+      await unmount();
+    } finally {
+      Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+      (global as any).document = originalDocument;
+      (global as any).window = originalWindow;
+    }
   });
 });

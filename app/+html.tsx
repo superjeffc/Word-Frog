@@ -58,6 +58,8 @@ const STRUCTURED_DATA = {
   ],
 };
 
+const PWA_SHELL_BOOTSTRAP_SCRIPT = `(function(){try{var root=document.documentElement;var syncTimer1=null;var syncTimer2=null;function syncViewportHeight(){var vv=window.visualViewport;var h=vv&&vv.height>0&&(!vv.scale||vv.scale<=1.05)?Math.round(vv.height):window.innerHeight;if(h>0){root.style.setProperty('--app-height',h+'px');}}function scheduleSync(){syncViewportHeight();if(syncTimer1)clearTimeout(syncTimer1);if(syncTimer2)clearTimeout(syncTimer2);syncTimer1=setTimeout(syncViewportHeight,120);syncTimer2=setTimeout(syncViewportHeight,400);}syncViewportHeight();window.addEventListener('resize',syncViewportHeight,{passive:true});window.addEventListener('orientationchange',scheduleSync,{passive:true});if(window.visualViewport&&typeof window.visualViewport.addEventListener==='function'){window.visualViewport.addEventListener('resize',syncViewportHeight,{passive:true});}window.addEventListener('pageshow',scheduleSync,{passive:true});window.addEventListener('focus',scheduleSync,{passive:true});document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'){scheduleSync();}});var KEY='wordfrog_chunk_reload_at';var COOLDOWN_MS=15000;window.addEventListener('error',function(event){var target=event&&event.target;if(target&&target.tagName==='SCRIPT'){var src=target.getAttribute('src')||'';if(src.indexOf('/_expo/static/js/web/')!==-1){try{var last=parseInt(sessionStorage.getItem(KEY)||'0',10);if(Date.now()-last<COOLDOWN_MS)return;sessionStorage.setItem(KEY,String(Date.now()));}catch(e){}window.location.reload();}}},true);}catch(e){}})();`;
+
 type RootProps = PropsWithChildren<{
   pathname?: string;
 }>;
@@ -74,7 +76,7 @@ export default function Root({ children, pathname }: RootProps) {
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
         <meta
           name="viewport"
-          content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover"
+          content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover, interactive-widget=resizes-content"
         />
 
         {/* Static + Route-aware Title, Description, Robots & Canonical (adopted on client by expo-router/head via data-rh="true") */}
@@ -159,7 +161,12 @@ export default function Root({ children, pathname }: RootProps) {
         <style
           dangerouslySetInnerHTML={{
             __html:
-              'html, body { height: 100%; height: 100dvh; } #root { height: 100%; height: 100dvh; }',
+              'html, body { height: 100%; height: 100dvh; height: var(--app-height, 100dvh); } #root { height: 100%; height: 100dvh; height: var(--app-height, 100dvh); }',
+          }}
+        />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: PWA_SHELL_BOOTSTRAP_SCRIPT,
           }}
         />
         {headNodes}

@@ -2,6 +2,7 @@ import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Platform,
   RefreshControl,
@@ -29,6 +30,10 @@ import { useSafeInsets } from '@/hooks/use-safe-insets';
 
 const API_URL = 'https://wordfrogleaderboard.superjeffc.com';
 const WORD_OF_DAY_API_URL = 'https://wordfrogwordoftheday.superjeffc.com';
+const LEADERBOARD_FETCH_TIMEOUT_MS = 10000;
+const WORD_LENGTH_FETCH_TIMEOUT_MS = 5000;
+const RESUME_REFRESH_DEBOUNCE_MS = 15000;
+const STUCK_IN_FLIGHT_RETRY_MS = 1500;
 
 interface LeaderboardPlayer {
   username: string;
@@ -67,19 +72,33 @@ const LeaderboardScreen = () => {
   const [showRefreshedText, setShowRefreshedText] = useState(false);
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
   const [todayWordLength, setTodayWordLength] = useState<number | null>(null);
+  // On web, keep SSR and initial client hydration text identical to avoid React #418 date mismatch
   const [displayDate, setDisplayDate] = useState(() =>
-    formatDisplayDate(new Date().toLocaleDateString('en-CA'))
+    Platform.OS === 'web' ? '' : formatDisplayDate(new Date().toLocaleDateString('en-CA'))
   );
 
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasLoadedRef = useRef(false);
   const isMountedRef = useRef(true);
   const fetchedWordLenDateRef = useRef<string | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const inFlightStartedAtRef = useRef<number | null>(null);
+  const requestIdRef = useRef(0);
+  const savedNameRef = useRef('');
+  const lastFetchedAtRef = useRef(0);
+  const lastFetchedDateRef = useRef<string | null>(null);
+  const fetchErrorRef = useRef(false);
 
   const fetchTodayWordLength = useCallback(async (localDate: string) => {
     if (fetchedWordLenDateRef.current === localDate) return;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const abortTimer = controller
+      ? setTimeout(() => controller.abort(), WORD_LENGTH_FETCH_TIMEOUT_MS)
+      : null;
     try {
-      const response = await fetch(`${WORD_OF_DAY_API_URL}/getword?date=${localDate}`);
+      const response = await fetch(`${WORD_OF_DAY_API_URL}/getword?date=${localDate}`, {
+        ...(controller ? { signal: controller.signal } : {}),
+      });
       if (!response.ok) return;
       const json = await response.json();
       if (isMountedRef.current && typeof json?.word === 'string' && json.word.length > 0) {
@@ -88,13 +107,29 @@ const LeaderboardScreen = () => {
       }
     } catch {
       // Non-critical fallback metadata for legacy score estimation
+    } finally {
+      if (abortTimer !== null) {
+        clearTimeout(abortTimer);
+      }
     }
   }, []);
 
   const fetchLeaderboard = useCallback(
     async (playerIdentity?: string) => {
+      const requestId = ++requestIdRef.current;
+      activeAbortRef.current?.abort();
+
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      activeAbortRef.current = controller;
+      inFlightStartedAtRef.current = Date.now();
+
+      const fetchTimeoutId = controller
+        ? setTimeout(() => controller.abort(), LEADERBOARD_FETCH_TIMEOUT_MS)
+        : null;
+
       try {
         if (!hasLoadedRef.current) setLoading(true);
+        fetchErrorRef.current = false;
         setFetchError(false);
 
         const localDate = new Date().toLocaleDateString('en-CA');
@@ -105,14 +140,17 @@ const LeaderboardScreen = () => {
           : '';
         const endpoint = `/leaderboard?date=${localDate}&v=2${usernameQuery}`;
 
-        const response = await fetch(`${API_URL}${endpoint}`);
+        const response = await fetch(`${API_URL}${endpoint}`, {
+          ...(controller ? { signal: controller.signal } : {}),
+          ...(Platform.OS === 'web' ? { cache: 'no-store' as RequestCache } : {}),
+        });
 
         if (!response.ok) {
           throw new Error(`Server responded with status: ${response.status}`);
         }
 
         const json = await response.json();
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || requestIdRef.current !== requestId) return;
 
         const players: LeaderboardPlayer[] = Array.isArray(json.players)
           ? json.players
@@ -135,6 +173,9 @@ const LeaderboardScreen = () => {
         }
 
         hasLoadedRef.current = true;
+        fetchErrorRef.current = false;
+        lastFetchedAtRef.current = Date.now();
+        lastFetchedDateRef.current = localDate;
 
         if (timeoutRef.current) {
           clearTimeout(timeoutRef.current);
@@ -146,12 +187,19 @@ const LeaderboardScreen = () => {
           }
         }, 1500);
       } catch (error) {
+        if (!isMountedRef.current || requestIdRef.current !== requestId) return;
         console.error('Error fetching leaderboard:', error);
-        if (isMountedRef.current) {
-          setFetchError(true);
-        }
+        fetchErrorRef.current = true;
+        setFetchError(true);
       } finally {
-        if (isMountedRef.current) {
+        if (fetchTimeoutId !== null) {
+          clearTimeout(fetchTimeoutId);
+        }
+        if (activeAbortRef.current === controller) {
+          activeAbortRef.current = null;
+          inFlightStartedAtRef.current = null;
+        }
+        if (isMountedRef.current && requestIdRef.current === requestId) {
           setLoading(false);
           setRefreshing(false);
         }
@@ -164,6 +212,9 @@ const LeaderboardScreen = () => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
+      inFlightStartedAtRef.current = null;
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current);
       }
@@ -173,26 +224,101 @@ const LeaderboardScreen = () => {
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      getActivePlayerName()
-        .then((name) => {
-          if (!active) return;
-          setSavedName(name);
-          fetchLeaderboard(name);
-        })
-        .catch(() => {
-          if (!active) return;
-          fetchLeaderboard('');
-        });
+
+      const loadActiveAndFetch = () => {
+        getActivePlayerName()
+          .then((name) => {
+            if (!active) return;
+            savedNameRef.current = name;
+            setSavedName(name);
+            fetchLeaderboard(name);
+          })
+          .catch(() => {
+            if (!active) return;
+            savedNameRef.current = '';
+            fetchLeaderboard('');
+          });
+      };
+
+      const handleResume = ({ force = false } = {}) => {
+        if (!active) return;
+        const now = Date.now();
+        const today = new Date().toLocaleDateString('en-CA');
+        const isDayRollover =
+          lastFetchedDateRef.current !== null && lastFetchedDateRef.current !== today;
+        const isStuckInFlight =
+          inFlightStartedAtRef.current !== null &&
+          now - inFlightStartedAtRef.current >= STUCK_IN_FLIGHT_RETRY_MS;
+        const isStale = now - lastFetchedAtRef.current >= RESUME_REFRESH_DEBOUNCE_MS;
+        const needsRecovery = !hasLoadedRef.current || fetchErrorRef.current || isStuckInFlight;
+
+        if (force || isDayRollover || needsRecovery || isStale) {
+          loadActiveAndFetch();
+        }
+      };
+
+      loadActiveAndFetch();
+
+      if (Platform.OS === 'web') {
+        const handleVisibilityOrFocus = () => {
+          if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+            handleResume();
+          }
+        };
+        const handlePageShow = (event?: Event) => {
+          const persisted = Boolean((event as { persisted?: boolean } | undefined)?.persisted);
+          handleResume({ force: persisted });
+        };
+        const handleOnline = () => {
+          if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+            handleResume({ force: true });
+          }
+        };
+
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+        }
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('pageshow', handlePageShow);
+          window.addEventListener('focus', handleVisibilityOrFocus);
+          window.addEventListener('online', handleOnline);
+        }
+
+        return () => {
+          active = false;
+          if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+          }
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('pageshow', handlePageShow);
+            window.removeEventListener('focus', handleVisibilityOrFocus);
+            window.removeEventListener('online', handleOnline);
+          }
+        };
+      }
+
+      const subscription = AppState.addEventListener('change', (nextAppState) => {
+        if (nextAppState === 'active') {
+          handleResume();
+        }
+      });
+
       return () => {
         active = false;
+        subscription.remove();
       };
     }, [fetchLeaderboard])
   );
 
   const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    fetchLeaderboard(savedName);
-  }, [fetchLeaderboard, savedName]);
+    if (hasLoadedRef.current) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+      setRefreshing(false);
+    }
+    fetchLeaderboard(savedNameRef.current);
+  }, [fetchLeaderboard]);
 
   const formatDisplayName = (rawName: string): string => getCleanName(rawName);
 
@@ -426,16 +552,16 @@ const LeaderboardScreen = () => {
               <Text style={[styles.title, { color: palette.titleText }]}>Leaderboard</Text>
             </View>
             <Text style={[styles.dateSubtitle, { color: palette.textMuted }]}>
-              {displayDate} · Top 10
+              {displayDate || 'Today'} · Top 10
             </Text>
           </View>
           <TouchableOpacity
             onPress={onRefresh}
-            style={[styles.refreshBtn, (loading || refreshing) && { opacity: 0.5 }]}
-            disabled={loading || refreshing}
+            style={[styles.refreshBtn, (loading || refreshing) && { opacity: 0.65 }]}
             activeOpacity={0.6}
             accessibilityRole="button"
             accessibilityLabel="Refresh leaderboard"
+            testID="leaderboard-refresh-btn"
           >
             {showRefreshedText ? (
               <Text style={[styles.refreshedText, { color: palette.accentText }]}>Refreshed!</Text>
