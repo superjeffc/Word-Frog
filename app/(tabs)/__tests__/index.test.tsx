@@ -1,7 +1,9 @@
 import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { AppState, Platform, type AppStateStatus } from 'react-native';
+import { AppState, Linking, Platform, type AppStateStatus } from 'react-native';
+
+import { YUT_APP_URL } from '@/components/game/yut-promo-card';
 
 import {
   hasIdentitySolvedDate,
@@ -969,5 +971,49 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
     // Submitted anonymously with UUID instead of the profane saved name
     expect(submittedPayloads[0].username).toBe('11111111-1111-1111-1111-111111111111');
     expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toBeNull();
+  });
+
+  it('shows a link to Yut only after winning the daily game and opens yut.superjeffc.com', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined as any);
+    global.fetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+    }) as any;
+
+    const { findByTestId, findByText, getByText, queryByTestId } = await render(<App />);
+    await findByText('4 letters. Starts with "F"');
+    expect(queryByTestId('yut-promo-link')).toBeNull();
+
+    // Solve today's puzzle
+    await fireEvent.press(getByText('R'));
+    await fireEvent.press(getByText('O'));
+    await fireEvent.press(getByText('G'));
+    await fireEvent.press(getByText('ENTER'));
+
+    const yutLink = await findByTestId('yut-promo-link');
+    expect(yutLink).toBeTruthy();
+
+    await fireEvent.press(yutLink);
+    expect(openUrlSpy).toHaveBeenCalledWith(YUT_APP_URL);
+  });
+
+  it('shows the Yut link on the already-solved daily screen and handles openURL failure cleanly', async () => {
+    await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
+    await AsyncStorage.setItem('last_solved_date', '2026-11-28');
+    const openUrlSpy = jest
+      .spyOn(Linking, 'openURL')
+      .mockRejectedValueOnce(new Error('Cannot open URL'));
+    global.fetch = createMockFetch({
+      wordsByDate: { '2026-11-28': 'frog' },
+    }) as any;
+
+    const { findByTestId, findByText } = await render(<App />);
+    await findByText("You have already solved today's puzzle!");
+
+    const yutLink = await findByTestId('yut-promo-link');
+    await fireEvent.press(yutLink);
+
+    expect(openUrlSpy).toHaveBeenCalledWith(YUT_APP_URL);
+    await findByText('Could not open Yut link.');
   });
 });

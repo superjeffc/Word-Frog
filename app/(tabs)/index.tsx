@@ -27,6 +27,7 @@ import { StatsModal } from '@/components/game/stats-modal';
 import { ToastBanner, type ToastMessage, type ToastTone } from '@/components/game/toast';
 import { UsedWordsBar } from '@/components/game/used-words-bar';
 import { WordBoard } from '@/components/game/word-board';
+import { YutPromoCard } from '@/components/game/yut-promo-card';
 import { SeoHead } from '@/components/seo-head';
 import { StatusMessage, type MessageTone } from '@/components/status-message';
 import { AppIcon } from '@/components/ui/app-icon';
@@ -1887,6 +1888,10 @@ export default function App() {
               </View>
             </View>
           )}
+
+          {!loadError && (alreadySolved || isGameOver) ? (
+            <YutPromoCard onOpenError={() => showToast('Could not open Yut link.', 'error')} />
+          ) : null}
         </View>
       </ScrollView>
 

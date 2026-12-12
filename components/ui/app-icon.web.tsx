@@ -208,6 +208,14 @@ function renderPaths(name: AppIconName): React.ReactNode {
       return <polyline points="6 9 12 15 18 9" />;
     case 'chevron-up':
       return <polyline points="18 15 12 9 6 15" />;
+    case 'external-link':
+      return (
+        <>
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          <polyline points="15 3 21 3 21 9" />
+          <line x1="10" y1="14" x2="21" y2="3" />
+        </>
+      );
   }
 }
 
