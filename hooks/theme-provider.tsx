@@ -8,10 +8,12 @@ import {
   type ThemeContextValue,
   type ThemePreference,
 } from '@/hooks/theme-context';
+import { useChristmasSeason } from '@/hooks/use-christmas-season';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
 export function ThemePreferenceProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
+  const isChristmas = useChristmasSeason();
   const [preference, setPreferenceState] = useState<ThemePreference>('system');
 
   useEffect(() => {
@@ -51,10 +53,11 @@ export function ThemePreferenceProvider({ children }: { children: React.ReactNod
       preference,
       scheme,
       palette: Palettes[scheme],
+      isChristmas,
       setPreference,
       toggleTheme,
     }),
-    [preference, scheme, setPreference, toggleTheme]
+    [preference, scheme, isChristmas, setPreference, toggleTheme]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

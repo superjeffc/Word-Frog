@@ -1,6 +1,5 @@
 import React, { useEffect } from 'react';
 import {
-  Image,
   Modal,
   Platform,
   ScrollView,
@@ -10,6 +9,7 @@ import {
   View,
 } from 'react-native';
 
+import { FrogMascot } from '@/components/frog-mascot';
 import { AppIcon } from '@/components/ui/app-icon';
 import { useAppTheme } from '@/hooks/theme-context';
 
@@ -66,10 +66,7 @@ export function RulesModal({ visible, mode, hasStarted, onClose }: RulesModalPro
             <Text style={[styles.title, { color: palette.titleText }]}>
               {mode === 'daily' ? 'How to Play' : 'Practice Mode'}
             </Text>
-            <Image
-              source={require('../../assets/images/froghead.webp')}
-              style={styles.frogIcon}
-            />
+            <FrogMascot variant="head" size={36} />
           </View>
 
           <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -197,11 +194,6 @@ const styles = StyleSheet.create({
   title: {
     fontSize: Platform.OS === 'android' ? 21 : 24,
     fontWeight: '800',
-  },
-  frogIcon: {
-    width: 36,
-    height: 36,
-    resizeMode: 'contain',
   },
   scroll: {
     width: '100%',

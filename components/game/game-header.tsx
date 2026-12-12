@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
+import { ChristmasLights } from '@/components/christmas-lights';
 import { AppIcon } from '@/components/ui/app-icon';
 import { getCleanName } from '@/constants/player-identity';
 import { MAX_CONTENT_WIDTH } from '@/constants/theme';
@@ -23,11 +24,12 @@ export function GameHeader({
   onChangeName,
   streakCount,
 }: GameHeaderProps) {
-  const { palette, scheme, toggleTheme } = useAppTheme();
+  const { palette, scheme, isChristmas, toggleTheme } = useAppTheme();
   const cleanName = savedName ? getCleanName(savedName) : '';
 
   return (
-    <View style={styles.outer}>
+    <View style={[styles.outer, isChristmas && styles.outerHoliday]}>
+      <ChristmasLights style={styles.holidayLights} />
       <View style={styles.bar}>
         {/* Left utility buttons */}
         <View style={styles.leftActions}>
@@ -136,6 +138,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingTop: 8,
     paddingBottom: 4,
+  },
+  outerHoliday: {
+    paddingTop: 2,
+  },
+  holidayLights: {
+    marginBottom: 2,
   },
   bar: {
     width: '100%',

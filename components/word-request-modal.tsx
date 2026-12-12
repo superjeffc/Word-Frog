@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -12,6 +11,7 @@ import {
   View,
 } from 'react-native';
 
+import { FrogMascot } from '@/components/frog-mascot';
 import {
   MAX_WORD_REQUEST_NOTE_LENGTH,
   submitWordRequest,
@@ -113,10 +113,7 @@ function WordRequestForm({
       >
         <View style={styles.titleRow}>
           <Text style={[styles.modalTitle, { color: palette.titleText }]}>Request Word</Text>
-          <Image
-            source={require('../assets/images/froghead.webp')}
-            style={styles.frogIcon}
-          />
+          <FrogMascot variant="head" size={34} style={styles.frogIcon} />
         </View>
 
         <View
@@ -287,10 +284,7 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   frogIcon: {
-    width: 34,
-    height: 34,
     marginLeft: 8,
-    resizeMode: 'contain',
   },
   wordBadge: {
     borderWidth: 2,

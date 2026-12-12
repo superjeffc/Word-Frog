@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Image,
   Linking,
   Platform,
   ScrollView,
@@ -10,6 +9,8 @@ import {
   View,
 } from 'react-native';
 
+import { ChristmasLights } from '@/components/christmas-lights';
+import { FrogMascot } from '@/components/frog-mascot';
 import { SeoHead } from '@/components/seo-head';
 import { AppIcon } from '@/components/ui/app-icon';
 import { ROUTE_SEO } from '@/constants/seo';
@@ -25,7 +26,7 @@ const THEME_OPTIONS: { key: ThemePreference; label: string }[] = [
 ];
 
 export default function AboutScreen() {
-  const { palette, preference, setPreference } = useAppTheme();
+  const { palette, preference, isChristmas, setPreference } = useAppTheme();
   const insets = useSafeInsets();
 
   const openPayPalLink = () => {
@@ -43,18 +44,21 @@ export default function AboutScreen() {
       style={[styles.screen, { backgroundColor: palette.pageBg }]}
       contentContainerStyle={[
         styles.container,
-        { paddingTop: Math.max(insets.top + 16, 24) },
+        {
+          paddingTop: isChristmas
+            ? Math.max(insets.top + 4, 8)
+            : Math.max(insets.top + 16, 24),
+        },
       ]}
     >
       <SeoHead {...ROUTE_SEO.about} />
 
       <View style={styles.contentColumn}>
+        <ChristmasLights style={styles.holidayLights} />
+
         {/* Header Section */}
         <View style={styles.headerSection}>
-          <Image
-            source={require('../../assets/images/froghead.webp')}
-            style={styles.mascot}
-          />
+          <FrogMascot variant="head" size={64} style={styles.mascot} />
           <Text style={[styles.title, { color: palette.titleText }]}>Word Frog</Text>
           <Text style={[styles.version, { color: palette.textMuted }]}>
             Version {CURRENT_VERSION}
@@ -187,14 +191,14 @@ const styles = StyleSheet.create({
     maxWidth: MAX_CONTENT_WIDTH,
     alignItems: 'center',
   },
+  holidayLights: {
+    marginBottom: 14,
+  },
   headerSection: {
     alignItems: 'center',
     marginBottom: 22,
   },
   mascot: {
-    width: 64,
-    height: 64,
-    resizeMode: 'contain',
     marginBottom: 8,
   },
   title: {

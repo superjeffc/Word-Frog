@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
-  Image,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
 
+import { FrogMascot } from '@/components/frog-mascot';
 import { MAX_CONTENT_WIDTH } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/theme-context';
 
@@ -33,6 +33,17 @@ const CONFETTI_SPECS = [
   { dx: 74, dy: -26, color: '#38bdf8', size: 6 },
 ];
 
+const HOLIDAY_CONFETTI_SPECS = [
+  { dx: -90, dy: -55, color: '#dc2626', size: 8 },
+  { dx: -55, dy: -75, color: '#fbbf24', size: 7 },
+  { dx: -20, dy: -65, color: '#2e7d32', size: 9 },
+  { dx: 18, dy: -78, color: '#ef4444', size: 7 },
+  { dx: 58, dy: -68, color: '#22c55e', size: 8 },
+  { dx: 92, dy: -50, color: '#f59e0b', size: 7 },
+  { dx: -72, dy: -28, color: '#38bdf8', size: 6 },
+  { dx: 74, dy: -26, color: '#dc2626', size: 6 },
+];
+
 export function WordBoard({
   targetWord,
   revealedPrefix,
@@ -44,7 +55,8 @@ export function WordBoard({
   resetTrigger,
 }: WordBoardProps) {
   const { width } = useWindowDimensions();
-  const { palette } = useAppTheme();
+  const { palette, isChristmas } = useAppTheme();
+  const confettiSpecs = isChristmas ? HOLIDAY_CONFETTI_SPECS : CONFETTI_SPECS;
 
   const [frogX] = useState(() => new Animated.Value(0));
   const [frogY] = useState(() => new Animated.Value(0));
@@ -185,7 +197,7 @@ export function WordBoard({
         {/* Celebratory confetti burst */}
         {isWin ? (
           <View style={styles.confettiLayer} pointerEvents="none">
-            {CONFETTI_SPECS.map((spec, idx) => {
+            {confettiSpecs.map((spec, idx) => {
               const translateX = confettiProgress.interpolate({
                 inputRange: [0, 1],
                 outputRange: [0, spec.dx],
@@ -231,10 +243,7 @@ export function WordBoard({
           ]}
           accessible={false}
         >
-          <Image
-            source={require('../../assets/images/frog.webp')}
-            style={{ width: boxSize, height: boxSize, resizeMode: 'contain' }}
-          />
+          <FrogMascot variant="full" size={boxSize} />
         </Animated.View>
 
         {/* Letter Tiles */}

@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 
+import { ChristmasLights } from '@/components/christmas-lights';
 import { SeoHead } from '@/components/seo-head';
 import { AppIcon } from '@/components/ui/app-icon';
 import {
@@ -57,7 +58,7 @@ interface LeaderboardPayload {
 }
 
 const LeaderboardScreen = () => {
-  const { palette } = useAppTheme();
+  const { palette, isChristmas } = useAppTheme();
   const insets = useSafeInsets();
 
   const [data, setData] = useState<LeaderboardPayload>({
@@ -540,10 +541,11 @@ const LeaderboardScreen = () => {
           {
             backgroundColor: palette.headerBg,
             borderBottomColor: palette.headerBorder,
-            paddingTop: Math.max(insets.top, 12),
+            paddingTop: isChristmas ? Math.max(insets.top, 2) : Math.max(insets.top, 12),
           },
         ]}
       >
+        <ChristmasLights style={styles.holidayLights} />
         <View style={styles.headerInner}>
           <View style={styles.headerSpacer} />
           <View style={styles.titleBlock}>
@@ -654,6 +656,9 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     paddingHorizontal: 16,
     alignItems: 'center',
+  },
+  holidayLights: {
+    marginBottom: 4,
   },
   headerInner: {
     width: '100%',

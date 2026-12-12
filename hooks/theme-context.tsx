@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 
+import { isChristmasSeason } from '@/constants/seasonal-theme';
 import { Palettes, type AppPalette } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
@@ -11,6 +12,7 @@ export interface ThemeContextValue {
   preference: ThemePreference;
   scheme: 'light' | 'dark';
   palette: AppPalette;
+  isChristmas: boolean;
   setPreference: (pref: ThemePreference) => void;
   toggleTheme: () => void;
 }
@@ -31,6 +33,7 @@ export function useAppTheme(): ThemeContextValue {
     preference: 'system',
     scheme: fallbackScheme,
     palette: Palettes[fallbackScheme],
+    isChristmas: isChristmasSeason(),
     setPreference: () => {},
     toggleTheme: () => {},
   };
