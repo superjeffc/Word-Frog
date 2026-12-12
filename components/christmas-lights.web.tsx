@@ -68,7 +68,7 @@ export function ChristmasLights({ style }: ChristmasLightsProps) {
   }
 
   const isDark = scheme === 'dark';
-  const strandWidth = Math.max(240, Math.min(Math.round(windowWidth - 28), MAX_CONTENT_WIDTH));
+  const strandWidth = Math.max(240, Math.min(Math.round(windowWidth - 32), MAX_CONTENT_WIDTH));
   const seg = strandWidth / SWAG_COUNT;
   const bulbTs = strandWidth < 340 ? [0.3, 0.7] : [0.22, 0.5, 0.78];
 
