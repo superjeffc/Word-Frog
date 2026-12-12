@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  Image,
   Linking,
   Platform,
   ScrollView,
@@ -16,7 +17,6 @@ import {
   View,
 } from 'react-native';
 
-import { FrogMascot } from '@/components/frog-mascot';
 import { ConfirmModal } from '@/components/game/confirm-modal';
 import { GameHeader } from '@/components/game/game-header';
 import { GameKeyboard } from '@/components/game/game-keyboard';
@@ -1533,7 +1533,10 @@ export default function App() {
                 { backgroundColor: palette.surfaceBg, borderColor: palette.accentSoftBorder },
               ]}
             >
-              <FrogMascot variant="head" size={60} style={styles.alreadySolvedMascot} />
+              <Image
+                source={require('../../assets/images/froghead.webp')}
+                style={styles.alreadySolvedMascot}
+              />
               <Text style={[styles.alreadySolvedText, { color: palette.titleText }]}>
                 {"You have already solved today's puzzle!"}
               </Text>
@@ -2129,6 +2132,9 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   alreadySolvedMascot: {
+    width: 60,
+    height: 60,
+    resizeMode: 'contain',
     marginBottom: 12,
   },
   alreadySolvedText: {

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -10,7 +11,6 @@ import {
   View,
 } from 'react-native';
 
-import { FrogMascot } from '@/components/frog-mascot';
 import { useAppTheme } from '@/hooks/theme-context';
 
 interface NameModalProps {
@@ -70,7 +70,10 @@ function NameModalForm({
       >
         <View style={styles.titleRow}>
           <Text style={[styles.title, { color: palette.titleText }]}>Set Your Name</Text>
-          <FrogMascot variant="head" size={34} />
+          <Image
+            source={require('../../assets/images/froghead.webp')}
+            style={styles.frogIcon}
+          />
         </View>
 
         <Text style={[styles.description, { color: palette.textSecondary }]}>
@@ -195,6 +198,11 @@ const styles = StyleSheet.create({
   title: {
     fontSize: Platform.OS === 'android' ? 20 : 23,
     fontWeight: '800',
+  },
+  frogIcon: {
+    width: 34,
+    height: 34,
+    resizeMode: 'contain',
   },
   description: {
     fontSize: 14,

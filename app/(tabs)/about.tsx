@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Image,
   Linking,
   Platform,
   ScrollView,
@@ -10,7 +11,6 @@ import {
 } from 'react-native';
 
 import { ChristmasLights } from '@/components/christmas-lights';
-import { FrogMascot } from '@/components/frog-mascot';
 import { SeoHead } from '@/components/seo-head';
 import { AppIcon } from '@/components/ui/app-icon';
 import { ROUTE_SEO } from '@/constants/seo';
@@ -58,7 +58,10 @@ export default function AboutScreen() {
 
         {/* Header Section */}
         <View style={styles.headerSection}>
-          <FrogMascot variant="head" size={64} style={styles.mascot} />
+          <Image
+            source={require('../../assets/images/froghead.webp')}
+            style={styles.mascot}
+          />
           <Text style={[styles.title, { color: palette.titleText }]}>Word Frog</Text>
           <Text style={[styles.version, { color: palette.textMuted }]}>
             Version {CURRENT_VERSION}
@@ -199,6 +202,9 @@ const styles = StyleSheet.create({
     marginBottom: 22,
   },
   mascot: {
+    width: 64,
+    height: 64,
+    resizeMode: 'contain',
     marginBottom: 8,
   },
   title: {

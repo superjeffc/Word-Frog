@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  Image,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
 
-import { FrogMascot } from '@/components/frog-mascot';
 import { MAX_CONTENT_WIDTH } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/theme-context';
 
@@ -243,7 +243,10 @@ export function WordBoard({
           ]}
           accessible={false}
         >
-          <FrogMascot variant="full" size={boxSize} />
+          <Image
+            source={require('../../assets/images/frog.webp')}
+            style={{ width: boxSize, height: boxSize, resizeMode: 'contain' }}
+          />
         </Animated.View>
 
         {/* Letter Tiles */}
