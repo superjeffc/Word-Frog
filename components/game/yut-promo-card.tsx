@@ -51,10 +51,11 @@ export function YutPromoCard({ onOpenError }: YutPromoCardProps) {
       </View>
 
       <View style={styles.textColumn}>
-        <Text style={[styles.eyebrow, { color: palette.textMuted }]}>ANOTHER GAME BY JEFF</Text>
-        <Text style={[styles.title, { color: palette.textPrimary }]}>Yut</Text>
-        <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
-          Korean strategy board game — play vs AI or online
+        <Text style={[styles.title, { color: palette.textPrimary }]} numberOfLines={1}>
+          Yut
+        </Text>
+        <Text style={[styles.subtitle, { color: palette.textSecondary }]} numberOfLines={1}>
+          Korean board game by Jeff
         </Text>
       </View>
 
@@ -68,7 +69,7 @@ export function YutPromoCard({ onOpenError }: YutPromoCardProps) {
         ]}
       >
         <Text style={[styles.ctaText, { color: palette.accentText }]}>Play</Text>
-        <AppIcon name="external-link" size={14} color={palette.accent} />
+        <AppIcon name="external-link" size={13} color={palette.accent} />
       </View>
     </TouchableOpacity>
   );
@@ -79,25 +80,25 @@ const styles = StyleSheet.create({
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 18,
+    gap: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 15,
     borderWidth: 1.5,
-    marginTop: 2,
-    marginBottom: 10,
+    marginTop: 0,
+    marginBottom: 4,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
     elevation: 2,
   },
   iconWrap: {
-    width: 50,
-    height: 50,
-    borderRadius: 14,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     borderWidth: 1,
-    padding: 3,
+    padding: 2,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -111,36 +112,29 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  eyebrow: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
-    marginBottom: 2,
-  },
   title: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
+    lineHeight: 19,
   },
   subtitle: {
     fontSize: 12,
     fontWeight: '500',
-    lineHeight: 17,
-    marginTop: 1,
+    lineHeight: 16,
   },
   ctaPill: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    gap: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 11,
     borderRadius: 999,
     borderWidth: 1.5,
     flexShrink: 0,
   },
   ctaText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '800',
   },
 });

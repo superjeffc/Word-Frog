@@ -1426,6 +1426,7 @@ export default function App() {
   const elapsedSecondsDisplay = Math.floor(getElapsedSeconds());
   const displayWordForAlreadySolved = solvedSummary?.word || TARGET_WORD;
   const showKeyboard = !loadError && !alreadySolved && !isGameOver;
+  const showDailyEnd = !loadError && (alreadySolved || isGameOver);
 
   return (
     <View
@@ -1486,11 +1487,12 @@ export default function App() {
         contentContainerStyle={[
           styles.scrollContent,
           showKeyboard && styles.scrollContentPlaying,
+          showDailyEnd && styles.scrollContentEnded,
         ]}
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.contentColumn}>
-          <View style={styles.header}>
+          <View style={[styles.header, showDailyEnd && styles.headerEnded]}>
             <Text style={[styles.title, { color: palette.titleText }]}>WORD FROG</Text>
             {!loadError ? (
               <Text style={[styles.stats, { color: palette.accentText }]}>
@@ -1638,7 +1640,13 @@ export default function App() {
               </View>
             </View>
           ) : (
-            <View style={[styles.gameBody, showKeyboard && styles.gameBodyPlaying]}>
+            <View
+              style={[
+                styles.gameBody,
+                showKeyboard && styles.gameBodyPlaying,
+                isGameOver && styles.gameBodyEnded,
+              ]}
+            >
               <WordBoard
                 targetWord={TARGET_WORD}
                 revealedPrefix={revealedPrefix}
@@ -1889,7 +1897,7 @@ export default function App() {
             </View>
           )}
 
-          {!loadError && (alreadySolved || isGameOver) ? (
+          {showDailyEnd ? (
             <YutPromoCard onOpenError={() => showToast('Could not open Yut link.', 'error')} />
           ) : null}
         </View>
@@ -2017,6 +2025,9 @@ const styles = StyleSheet.create({
   scrollContentPlaying: {
     paddingBottom: 12,
   },
+  scrollContentEnded: {
+    paddingBottom: 10,
+  },
   gameBody: {
     width: '100%',
     alignItems: 'center',
@@ -2024,6 +2035,9 @@ const styles = StyleSheet.create({
   },
   gameBodyPlaying: {
     paddingTop: 10,
+  },
+  gameBodyEnded: {
+    paddingTop: 4,
   },
   keyboardDock: {
     width: '100%',
@@ -2041,6 +2055,10 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 8,
     alignItems: 'center',
+  },
+  headerEnded: {
+    marginTop: 4,
+    marginBottom: 4,
   },
   title: {
     fontSize: Platform.OS === 'android' ? 34 : 38,
@@ -2113,10 +2131,12 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     alignItems: 'center',
-    padding: 22,
-    borderRadius: 22,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+    borderRadius: 20,
     borderWidth: 1.5,
-    marginVertical: 10,
+    marginTop: 6,
+    marginBottom: 8,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
@@ -2137,24 +2157,24 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   alreadySolvedMascot: {
-    width: 60,
-    height: 60,
+    width: 48,
+    height: 48,
     resizeMode: 'contain',
-    marginBottom: 12,
+    marginBottom: 8,
   },
   alreadySolvedText: {
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: '800',
     textAlign: 'center',
-    marginBottom: 14,
+    marginBottom: 10,
   },
   solvedWordBadge: {
     alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 22,
+    paddingVertical: 8,
+    paddingHorizontal: 20,
     borderRadius: 14,
     borderWidth: 1.5,
-    marginBottom: 14,
+    marginBottom: 10,
   },
   solvedWordLabel: {
     fontSize: 10,
@@ -2202,7 +2222,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    marginBottom: 16,
+    marginBottom: 12,
   },
   submittedText: {
     fontWeight: '800',
@@ -2212,13 +2232,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     width: '100%',
     gap: 10,
-    marginBottom: 14,
+    marginBottom: 10,
   },
   solvedActionRow: {
     flexDirection: 'row',
     width: '100%',
     gap: 10,
-    marginBottom: 14,
+    marginBottom: 10,
   },
   secondaryActionBtn: {
     flex: 1,
@@ -2226,7 +2246,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 11,
+    paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 14,
     borderWidth: 1.5,
@@ -2241,7 +2261,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 11,
+    paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 14,
   },
@@ -2254,7 +2274,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 8,
+    paddingVertical: 6,
     paddingHorizontal: 14,
     borderRadius: 999,
     borderWidth: 1,
@@ -2267,8 +2287,8 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   continueSection: {
-    marginTop: 18,
-    paddingTop: 16,
+    marginTop: 12,
+    paddingTop: 12,
     borderTopWidth: 1,
     alignItems: 'center',
     width: '100%',
@@ -2276,13 +2296,13 @@ const styles = StyleSheet.create({
   continueText: {
     fontSize: 13,
     textAlign: 'center',
-    marginBottom: 12,
+    marginBottom: 8,
     fontWeight: '600',
-    lineHeight: 19,
+    lineHeight: 18,
   },
   primaryBtn: {
-    paddingVertical: 12,
-    paddingHorizontal: 26,
+    paddingVertical: 10,
+    paddingHorizontal: 24,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
