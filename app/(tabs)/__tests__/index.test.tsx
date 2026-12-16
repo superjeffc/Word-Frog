@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AppState, Linking, Platform, type AppStateStatus } from 'react-native';
 
-import { YUT_APP_URL } from '@/components/game/yut-promo-card';
+import { CAT_CREW_APP_URL, YUT_APP_URL } from '@/components/game/more-games-promo';
 
 import {
   hasIdentitySolvedDate,
@@ -973,7 +973,7 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
     expect(await AsyncStorage.getItem(LAST_FROG_NAME_KEY)).toBeNull();
   });
 
-  it('shows a link to Yut only after winning the daily game and opens yut.superjeffc.com', async () => {
+  it('shows links to Yut and Cat Crew only after winning the daily game', async () => {
     await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
     const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined as any);
     global.fetch = createMockFetch({
@@ -982,7 +982,9 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
 
     const { findByTestId, findByText, getByText, queryByTestId } = await render(<App />);
     await findByText('4 letters. Starts with "F"');
+    expect(queryByTestId('more-games-promo')).toBeNull();
     expect(queryByTestId('yut-promo-link')).toBeNull();
+    expect(queryByTestId('cat-crew-promo-link')).toBeNull();
 
     // Solve today's puzzle
     await fireEvent.press(getByText('R'));
@@ -991,17 +993,23 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
     await fireEvent.press(getByText('ENTER'));
 
     const yutLink = await findByTestId('yut-promo-link');
+    const catCrewLink = await findByTestId('cat-crew-promo-link');
     expect(yutLink).toBeTruthy();
+    expect(catCrewLink).toBeTruthy();
 
     await fireEvent.press(yutLink);
     expect(openUrlSpy).toHaveBeenCalledWith(YUT_APP_URL);
+
+    await fireEvent.press(catCrewLink);
+    expect(openUrlSpy).toHaveBeenCalledWith(CAT_CREW_APP_URL);
   });
 
-  it('shows the Yut link on the already-solved daily screen and handles openURL failure cleanly', async () => {
+  it('shows Yut and Cat Crew links on the already-solved daily screen and handles openURL failure cleanly', async () => {
     await AsyncStorage.setItem(LAST_FROG_NAME_KEY, 'Alice#ABC123');
     await AsyncStorage.setItem('last_solved_date', '2026-11-28');
     const openUrlSpy = jest
       .spyOn(Linking, 'openURL')
+      .mockRejectedValueOnce(new Error('Cannot open URL'))
       .mockRejectedValueOnce(new Error('Cannot open URL'));
     global.fetch = createMockFetch({
       wordsByDate: { '2026-11-28': 'frog' },
@@ -1012,8 +1020,12 @@ describe('Daily Puzzle Screen (index) daily reset refresh', () => {
 
     const yutLink = await findByTestId('yut-promo-link');
     await fireEvent.press(yutLink);
-
     expect(openUrlSpy).toHaveBeenCalledWith(YUT_APP_URL);
     await findByText('Could not open Yut link.');
+
+    const catCrewLink = await findByTestId('cat-crew-promo-link');
+    await fireEvent.press(catCrewLink);
+    expect(openUrlSpy).toHaveBeenCalledWith(CAT_CREW_APP_URL);
+    await findByText('Could not open Cat Crew link.');
   });
 });
