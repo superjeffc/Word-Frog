@@ -1,11 +1,12 @@
 import { env, createExecutionContext, waitOnExecutionContext, SELF } from 'cloudflare:test';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
-import worker from './index';
+import worker, { resetLengthCountsCache } from './index';
 
 declare global {
   namespace Cloudflare {
     interface Env {
       DICTIONARY_KV: KVNamespace;
+      DB: D1Database;
       GITHUB_TOKEN?: string;
       GITHUB_REPO?: string;
     }
@@ -31,16 +32,56 @@ describe('Dictionary Worker', () => {
     vi.stubGlobal('fetch', fetchMock);
   };
 
+  const seedTargetWordsD1 = async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS daily_target_words (
+          id INTEGER PRIMARY KEY,
+          word TEXT NOT NULL,
+          len INTEGER,
+          len_rank INTEGER
+        )`
+      ),
+      env.DB.prepare(
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_target_words_len_rank
+          ON daily_target_words (len, len_rank)`
+      ),
+      env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS daily_target_word_lengths (
+          len INTEGER PRIMARY KEY,
+          cnt INTEGER NOT NULL
+        )`
+      ),
+      env.DB.prepare('DELETE FROM daily_target_words'),
+      env.DB.prepare('DELETE FROM daily_target_word_lengths'),
+      env.DB.prepare(
+        `INSERT INTO daily_target_words (id, word, len, len_rank) VALUES
+          (0, 'MARSH', 5, 0),
+          (1, 'LOTUS', 5, 1),
+          (2, 'GARDEN', 6, 0),
+          (3, 'AMPHIBIAN', 9, 0)`
+      ),
+      env.DB.prepare(
+        `INSERT INTO daily_target_word_lengths (len, cnt) VALUES
+          (5, 2),
+          (6, 1),
+          (9, 1)`
+      ),
+    ]);
+    resetLengthCountsCache();
+  };
+
   beforeAll(async () => {
-    // Populate KV mock for tests
+    // Populate KV and D1 mocks for tests
     await env.DICTIONARY_KV.put('APPLE', 'true');
     await env.DICTIONARY_KV.put('BANANA', 'true');
-    // For random endpoint mock
+    await seedTargetWordsD1();
     setupFetchMock();
   });
 
   afterEach(() => {
     vi.clearAllMocks();
+    resetLengthCountsCache();
     setupFetchMock();
   });
 
@@ -194,7 +235,10 @@ describe('Dictionary Worker', () => {
   });
 
   describe('/random endpoint', () => {
-    it('returns a random word', async () => {
+    it('returns a random word directly from D1 with zero external fetch calls', async () => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+
       const request = new Request('http://localhost/random', {
           method: 'GET',
           headers: { Origin: MOCK_ORIGIN }
@@ -205,13 +249,17 @@ describe('Dictionary Worker', () => {
       await waitOnExecutionContext(ctx);
 
       expect(response.status).toBe(200);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
       const data = await response.json() as any;
-      expect(data.word).toBe('FROG'); // Mapped to uppercase
+      expect(['MARSH', 'LOTUS', 'GARDEN', 'AMPHIBIAN']).toContain(data.word);
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
 
-    it('returns a 5+ letter fallback word if fetch fails', async () => {
-      // Override the mock to throw for this test
-      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network Error')));
+    it('returns a 5+ letter fallback word if D1 lookup fails', async () => {
+      const brokenEnv = {
+        ...env,
+        DB: undefined,
+      };
 
       const request = new Request('http://localhost/random', {
           method: 'GET',
@@ -219,31 +267,20 @@ describe('Dictionary Worker', () => {
       });
       const ctx = createExecutionContext();
       // @ts-ignore
-      const response = await worker.fetch(request, env, ctx);
+      const response = await worker.fetch(request, brokenEnv, ctx);
       await waitOnExecutionContext(ctx);
 
       expect(response.status).toBe(200);
       const data = await response.json() as any;
-      expect(data.error).toBe('Failed to fetch random date word, using fallback');
+      expect(data.error).toBe('Failed to fetch random word, using fallback');
       const fallbacks = ["WATER", "GREEN", "CROAK", "MARSH", "RIVER", "LOTUS", "GARDEN", "PLANET"];
       expect(fallbacks).toContain(data.word);
       expect(data.word.length).toBeGreaterThanOrEqual(5);
     });
 
-    it('filters random words by optional minLength and maxLength query parameters across batches', async () => {
-      let callCount = 0;
-      vi.stubGlobal(
-        'fetch',
-        vi.fn().mockImplementation(async () => {
-          callCount++;
-          // First 6 calls (batch 1) return 9-letter words; batch 2 hits a 5-letter word
-          const word = callCount <= 6 ? 'amphibian' : 'marsh';
-          return new Response(JSON.stringify({ word }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        })
-      );
+    it('filters random words by minLength and maxLength directly via D1 index', async () => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
 
       const request = new Request('http://localhost/random?minLength=5&maxLength=6', {
         method: 'GET',
@@ -256,8 +293,25 @@ describe('Dictionary Worker', () => {
 
       expect(response.status).toBe(200);
       const data = (await response.json()) as any;
-      expect(data.word).toBe('MARSH');
-      expect(callCount).toBe(12);
+      expect(['MARSH', 'LOTUS', 'GARDEN']).toContain(data.word);
+      expect(data.word.length).toBeGreaterThanOrEqual(5);
+      expect(data.word.length).toBeLessThanOrEqual(6);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Exact length filter (9 letters -> only AMPHIBIAN in seeded test table)
+      const exactReq = new Request('http://localhost/random?minLength=9&maxLength=9', {
+        method: 'GET',
+        headers: { Origin: MOCK_ORIGIN },
+      });
+      const ctx2 = createExecutionContext();
+      // @ts-ignore
+      const exactRes = await worker.fetch(exactReq, env, ctx2);
+      await waitOnExecutionContext(ctx2);
+
+      expect(exactRes.status).toBe(200);
+      const exactData = (await exactRes.json()) as any;
+      expect(exactData.word).toBe('AMPHIBIAN');
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
 

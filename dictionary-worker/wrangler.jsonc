@@ -10,7 +10,18 @@
       "id": "51800f5f892d4554811174d776e476d4"
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "word-frog-leaderboard",
+      "database_id": "4b9ab610-32a5-4164-a681-5ced123f7b05"
+    }
+  ],
   "vars": {
     "GITHUB_REPO": "superjeffc/Word-Frog"
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1
   }
 }

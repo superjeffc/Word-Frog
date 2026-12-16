@@ -2,6 +2,48 @@ import { handleWordRequest, type WordRequestEnv } from "./word-request";
 
 export interface Env extends WordRequestEnv {
   DICTIONARY_KV: KVNamespace;
+  DB?: D1Database;
+}
+
+interface WordLengthBucket {
+  len: number;
+  cnt: number;
+}
+
+const LENGTH_COUNTS_TTL_MS = 60 * 60 * 1000; // 1 hour
+let lengthCountsCache: { rows: WordLengthBucket[]; loadedAt: number } | null = null;
+
+export function resetLengthCountsCache(): void {
+  lengthCountsCache = null;
+}
+
+function randomInt(maxExclusive: number): number {
+  if (maxExclusive <= 1) return 0;
+  const buf = new Uint32Array(1);
+  const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;
+  let val = 0;
+  do {
+    crypto.getRandomValues(buf);
+    val = buf[0];
+  } while (val >= limit);
+  return val % maxExclusive;
+}
+
+async function getWordLengthBuckets(db: D1Database): Promise<WordLengthBucket[]> {
+  const now = Date.now();
+  if (lengthCountsCache && now - lengthCountsCache.loadedAt < LENGTH_COUNTS_TTL_MS) {
+    return lengthCountsCache.rows;
+  }
+  const res = await db
+    .prepare("SELECT len, cnt FROM daily_target_word_lengths WHERE cnt > 0 ORDER BY len ASC")
+    .all<WordLengthBucket>();
+  const rows = (res.results ?? []).filter(
+    (r) => Number.isInteger(r.len) && Number.isInteger(r.cnt) && r.cnt > 0
+  );
+  if (rows.length > 0) {
+    lengthCountsCache = { rows, loadedAt: now };
+  }
+  return rows;
 }
 
 export default {
@@ -92,27 +134,6 @@ export default {
         return true;
       };
 
-      const pickRandomDateString = () => {
-        const start = new Date(2020, 0, 1).getTime();
-        const end = new Date(2045, 11, 31).getTime();
-        const randomTimestamp = start + Math.random() * (end - start);
-        const randomDate = new Date(randomTimestamp);
-
-        const yyyy = randomDate.getUTCFullYear();
-        const mm = String(randomDate.getUTCMonth() + 1).padStart(2, '0');
-        const dd = String(randomDate.getUTCDate()).padStart(2, '0');
-        return `${yyyy}-${mm}-${dd}`;
-      };
-
-      const fetchCandidateWord = async (dateString: string): Promise<string> => {
-        const res = await fetch(`https://wordfrogwordoftheday.superjeffc.com/getword?date=${dateString}`);
-        if (!res.ok) {
-          throw new Error("Failed to fetch word from daily API");
-        }
-        const json = await res.json() as { word: string };
-        return json.word.toUpperCase();
-      };
-
       const fallbacks = [
         "WATER", "GREEN", "CROAK", "MARSH", "RIVER", "LOTUS",
         "GARDEN", "PLANET", "MEADOW", "RIPPLE", "STREAM", "SPRING",
@@ -121,72 +142,69 @@ export default {
         "AMPHIBIAN", "MARSHLAND", "DRAGONFLY", "WATERFALL", "MOONLIGHT", "SUNFLOWER",
       ];
 
+      const randomHeaders = {
+        ...corsHeaders,
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      };
+
       try {
-        if (!hasLengthFilter) {
-          const word = await fetchCandidateWord(pickRandomDateString());
-          return new Response(JSON.stringify({ word }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json" }
-          });
+        if (!env.DB) {
+          throw new Error("D1 binding not configured");
         }
 
-        const seenDates = new Set<string>();
-        const allCandidates: string[] = [];
-        const maxBatches = 3;
-        const batchSize = 6;
+        const allBuckets = await getWordLengthBuckets(env.DB);
+        const matchingBuckets = allBuckets.filter((b) => {
+          if (Number.isFinite(minLength) && b.len < minLength) return false;
+          if (Number.isFinite(maxLength) && b.len > maxLength) return false;
+          return b.cnt > 0;
+        });
 
-        for (let batch = 0; batch < maxBatches; batch++) {
-          const batchDates: string[] = [];
-          while (batchDates.length < batchSize) {
-            const candidateDate = pickRandomDateString();
-            if (!seenDates.has(candidateDate)) {
-              seenDates.add(candidateDate);
-              batchDates.push(candidateDate);
+        const totalMatching = matchingBuckets.reduce((sum, b) => sum + b.cnt, 0);
+        if (totalMatching > 0) {
+          let pick = randomInt(totalMatching);
+          let targetLen = matchingBuckets[0].len;
+          let targetRank = 0;
+          for (const bucket of matchingBuckets) {
+            if (pick < bucket.cnt) {
+              targetLen = bucket.len;
+              targetRank = pick;
+              break;
             }
+            pick -= bucket.cnt;
           }
 
-          const attempts = await Promise.allSettled(
-            batchDates.map((dateStr) => fetchCandidateWord(dateStr))
-          );
-          const candidates = attempts
-            .filter((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled")
-            .map((r) => r.value);
+          const row = await env.DB
+            .prepare("SELECT word FROM daily_target_words WHERE len = ?1 AND len_rank = ?2")
+            .bind(targetLen, targetRank)
+            .first<{ word: string }>();
 
-          allCandidates.push(...candidates);
-          const matched = candidates.find(matchesBounds);
-          if (matched) {
-            return new Response(JSON.stringify({ word: matched }), {
-              headers: { ...corsHeaders, "Content-Type": "application/json" }
+          if (row?.word) {
+            return new Response(JSON.stringify({ word: row.word.trim().toUpperCase() }), {
+              headers: randomHeaders,
             });
           }
-
-          // If the entire first batch failed to reach upstream, stop retrying and fall back immediately
-          if (candidates.length === 0) {
-            break;
-          }
         }
 
+        // If requested length range has no matching words in D1 (e.g. out-of-range filter), try matching fallbacks
         const filteredFallbacks = fallbacks.filter(matchesBounds);
         if (filteredFallbacks.length > 0) {
-          const fallbackWord = filteredFallbacks[Math.floor(Math.random() * filteredFallbacks.length)];
+          const fallbackWord = filteredFallbacks[randomInt(filteredFallbacks.length)];
           return new Response(JSON.stringify({ word: fallbackWord }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json" }
+            headers: randomHeaders,
           });
         }
 
-        if (allCandidates.length > 0) {
-          return new Response(JSON.stringify({ word: allCandidates[0] }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json" }
-          });
-        }
-
-        throw new Error("Failed to fetch filtered random word");
+        throw new Error("No matching words found in D1");
       } catch (err) {
         const filteredFallbacks = hasLengthFilter ? fallbacks.filter(matchesBounds) : fallbacks.slice(0, 8);
         const pool = filteredFallbacks.length > 0 ? filteredFallbacks : fallbacks.slice(0, 8);
-        const fallbackWord = pool[Math.floor(Math.random() * pool.length)];
-        return new Response(JSON.stringify({ word: fallbackWord, error: "Failed to fetch random date word, using fallback" }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" }
-        });
+        const fallbackWord = pool[randomInt(pool.length)];
+        return new Response(
+          JSON.stringify({ word: fallbackWord, error: "Failed to fetch random word, using fallback" }),
+          { headers: randomHeaders }
+        );
       }
     }
 
