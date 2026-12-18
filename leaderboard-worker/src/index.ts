@@ -218,7 +218,7 @@ export default {
             return new Response(JSON.stringify({ error: "Invalid name" }), { status: 400, headers });
           }
 
-          if (containsProfanity(cleanBase)) {
+          if (cleanBase !== rawBaseName && containsProfanity(cleanBase)) {
             return new Response(
               JSON.stringify({ error: PROFANITY_ERROR_MESSAGE, code: "PROFANITY_NOT_ALLOWED" }),
               { status: 400, headers }

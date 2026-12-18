@@ -94,7 +94,13 @@ const HOMOGLYPH_MAP: Record<string, string> = {
   ſ: 's',
 };
 
-const HOMOGLYPH_RE = new RegExp(`[${Object.keys(HOMOGLYPH_MAP).join('')}]`, 'g');
+let homoglyphRe: RegExp | null = null;
+function getHomoglyphRe(): RegExp {
+  if (!homoglyphRe) {
+    homoglyphRe = new RegExp(`[${Object.keys(HOMOGLYPH_MAP).join('')}]`, 'g');
+  }
+  return homoglyphRe;
+}
 
 const LEET_CHAR_MAP: Record<string, string> = {
   '0': 'o',
@@ -617,30 +623,190 @@ function compileRunPattern(word: string): string {
   return pattern;
 }
 
-const SUBSTRING_REGEXES = SUBSTRING_PROFANITY.map((w) => new RegExp(compileRunPattern(w), 'g'));
-const VOWELLESS_SUBSTRING_REGEXES = VOWELLESS_SUBSTRING_PROFANITY.map(
-  (w) => new RegExp(compileRunPattern(w), 'g')
-);
+interface TrieNode {
+  children: Map<string, TrieNode>;
+  words?: Array<{ word: string; vowelless: boolean }>;
+}
 
-const ANY_SUBSTRING_RE = new RegExp(SUBSTRING_PROFANITY.map(compileRunPattern).join('|'));
-const ANY_SUBSTRING_WITH_VOWELLESS_RE = new RegExp(
-  [...SUBSTRING_PROFANITY, ...VOWELLESS_SUBSTRING_PROFANITY].map(compileRunPattern).join('|')
-);
+interface CompiledIndex {
+  exactProfanityBySkeleton: Map<string, Array<{ word: string; vowelless: boolean }>>;
+  exactSafeBySkeleton: Map<string, string[]>;
+  substringTrie: TrieNode;
+  safeTrie: TrieNode;
+}
 
-const TOKEN_EXACT_RE = new RegExp(`^(?:${TOKEN_PROFANITY.map(compileRunPattern).join('|')})$`);
-const TOKEN_EXACT_WITH_VOWELLESS_RE = new RegExp(
-  `^(?:${[...TOKEN_PROFANITY, ...VOWELLESS_TOKEN_PROFANITY].map(compileRunPattern).join('|')})$`
-);
+/**
+ * Collapses a normalized string into a canonical run-length skeleton where `i`, `l`, and `1`
+ * share one equivalence class (`I`) and consecutive identical characters collapse to one.
+ * Any string matching `compileRunPattern(word)` is mathematically guaranteed to have
+ * `toSkeleton(word)` as an exact match (for full-string checks) or contiguous substring
+ * (for substring checks), allowing zero-regex pre-filtering on clean usernames.
+ */
+function toSkeleton(str: string): string {
+  let out = '';
+  let prev = '';
+  for (let i = 0; i < str.length; i++) {
+    const raw = str[i];
+    const ch = raw === '1' || raw === 'i' || raw === 'l' ? 'I' : raw;
+    if (ch !== prev) {
+      out += ch;
+      prev = ch;
+    }
+  }
+  return out;
+}
 
-const SAFE_ALLOWLIST_REGEXES = SAFE_ALLOWLIST.map((w) => new RegExp(compileRunPattern(w), 'g'));
-const SAFE_ALLOWLIST_EXACT_RE = new RegExp(
-  `^(?:${SAFE_ALLOWLIST.map(compileRunPattern).join('|')})$`
-);
+function createTrieNode(): TrieNode {
+  return { children: new Map() };
+}
+
+function insertIntoTrie(root: TrieNode, key: string, word: string, vowelless: boolean): void {
+  let node = root;
+  for (let i = 0; i < key.length; i++) {
+    const ch = key[i];
+    let next = node.children.get(ch);
+    if (!next) {
+      next = createTrieNode();
+      node.children.set(ch, next);
+    }
+    node = next;
+  }
+  if (!node.words) {
+    node.words = [];
+  }
+  node.words.push({ word, vowelless });
+}
+
+let compiledIndex: CompiledIndex | null = null;
+
+function getCompiledIndex(): CompiledIndex {
+  if (compiledIndex) return compiledIndex;
+
+  const exactProfanityBySkeleton = new Map<string, Array<{ word: string; vowelless: boolean }>>();
+  const exactSafeBySkeleton = new Map<string, string[]>();
+  const substringTrie = createTrieNode();
+  const safeTrie = createTrieNode();
+
+  const addExactProfanity = (word: string, vowelless: boolean) => {
+    const sk = toSkeleton(word);
+    let bucket = exactProfanityBySkeleton.get(sk);
+    if (!bucket) {
+      bucket = [];
+      exactProfanityBySkeleton.set(sk, bucket);
+    }
+    bucket.push({ word, vowelless });
+  };
+
+  for (const w of TOKEN_PROFANITY) {
+    addExactProfanity(w, false);
+  }
+  for (const w of VOWELLESS_TOKEN_PROFANITY) {
+    addExactProfanity(w, true);
+  }
+  for (const w of SUBSTRING_PROFANITY) {
+    addExactProfanity(w, false);
+    insertIntoTrie(substringTrie, toSkeleton(w), w, false);
+  }
+  for (const w of VOWELLESS_SUBSTRING_PROFANITY) {
+    addExactProfanity(w, true);
+    insertIntoTrie(substringTrie, toSkeleton(w), w, true);
+  }
+  for (const w of SAFE_ALLOWLIST) {
+    const sk = toSkeleton(w);
+    let bucket = exactSafeBySkeleton.get(sk);
+    if (!bucket) {
+      bucket = [];
+      exactSafeBySkeleton.set(sk, bucket);
+    }
+    bucket.push(w);
+    insertIntoTrie(safeTrie, sk, w, false);
+  }
+
+  compiledIndex = {
+    exactProfanityBySkeleton,
+    exactSafeBySkeleton,
+    substringTrie,
+    safeTrie,
+  };
+  return compiledIndex;
+}
+
+const exactWordRegexCache = new Map<string, RegExp>();
+const globalWordRegexCache = new Map<string, RegExp>();
+
+function getExactWordRegex(word: string): RegExp {
+  let re = exactWordRegexCache.get(word);
+  if (!re) {
+    re = new RegExp(`^(?:${compileRunPattern(word)})$`);
+    exactWordRegexCache.set(word, re);
+  }
+  return re;
+}
+
+function getGlobalWordRegex(word: string): RegExp {
+  let re = globalWordRegexCache.get(word);
+  if (!re) {
+    re = new RegExp(compileRunPattern(word), 'g');
+    globalWordRegexCache.set(word, re);
+  }
+  return re;
+}
+
+function isExactSafeAllowlisted(normalized: string, skeleton?: string): boolean {
+  if (!normalized || normalized.length < 3) return false;
+  const { exactSafeBySkeleton } = getCompiledIndex();
+  const candidates = exactSafeBySkeleton.get(skeleton ?? toSkeleton(normalized));
+  if (!candidates) return false;
+  for (const word of candidates) {
+    if (getExactWordRegex(word).test(normalized)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectTrieCandidates(
+  root: TrieNode,
+  skeleton: string,
+  includeVowelless: boolean
+): string[] {
+  const found: string[] = [];
+  let seen: Set<string> | null = null;
+  for (let i = 0; i < skeleton.length; i++) {
+    let node: TrieNode | undefined = root.children.get(skeleton[i]);
+    let j = i + 1;
+    while (node) {
+      if (node.words) {
+        for (const entry of node.words) {
+          if (!includeVowelless && entry.vowelless) continue;
+          if (!seen) {
+            seen = new Set<string>();
+          }
+          if (!seen.has(entry.word)) {
+            seen.add(entry.word);
+            found.push(entry.word);
+          }
+        }
+      }
+      if (j >= skeleton.length) break;
+      node = node.children.get(skeleton[j++]);
+    }
+  }
+  return found;
+}
+
+function hasNonAscii(raw: string): boolean {
+  for (let i = 0; i < raw.length; i++) {
+    if (raw.charCodeAt(i) >= 0x80) return true;
+  }
+  return false;
+}
 
 function cleanUnicode(raw: string): string {
+  if (!hasNonAscii(raw)) return raw;
   return raw
     .replace(INVISIBLE_CHARS_RE, '')
-    .replace(HOMOGLYPH_RE, (ch) => HOMOGLYPH_MAP[ch] ?? ch)
+    .replace(getHomoglyphRe(), (ch) => HOMOGLYPH_MAP[ch] ?? ch)
     .normalize('NFKD')
     .replace(COMBINING_MARKS_RE, '');
 }
@@ -688,9 +854,15 @@ function normalizeLettersOnly(raw: string): string {
   return collapseLongRuns(letters.replace(/vv/g, 'w').replace(/ph/g, 'f'));
 }
 
-function findSafeSpans(normalized: string): [number, number][] {
+function findSafeSpans(normalized: string, skeleton?: string): [number, number][] {
+  if (!normalized || normalized.length < 3) return [];
+  const { safeTrie } = getCompiledIndex();
+  const candidates = collectTrieCandidates(safeTrie, skeleton ?? toSkeleton(normalized), true);
+  if (candidates.length === 0) return [];
+
   const spans: [number, number][] = [];
-  for (const re of SAFE_ALLOWLIST_REGEXES) {
+  for (const word of candidates) {
+    const re = getGlobalWordRegex(word);
     re.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = re.exec(normalized)) !== null) {
@@ -707,20 +879,22 @@ function hasUncoveredSubstringMatch(
 ): boolean {
   if (!normalized || normalized.length < 3) return false;
 
-  const fastRe = includeVowelless ? ANY_SUBSTRING_WITH_VOWELLESS_RE : ANY_SUBSTRING_RE;
-  if (!fastRe.test(normalized)) {
+  const sk = toSkeleton(normalized);
+  const { substringTrie } = getCompiledIndex();
+  const candidates = collectTrieCandidates(substringTrie, sk, includeVowelless);
+  if (candidates.length === 0) {
     return false;
   }
 
-  const safeSpans = findSafeSpans(normalized);
-  const regexList = includeVowelless
-    ? [...SUBSTRING_REGEXES, ...VOWELLESS_SUBSTRING_REGEXES]
-    : SUBSTRING_REGEXES;
-
-  for (const re of regexList) {
+  let safeSpans: [number, number][] | null = null;
+  for (const word of candidates) {
+    const re = getGlobalWordRegex(word);
     re.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = re.exec(normalized)) !== null) {
+      if (safeSpans === null) {
+        safeSpans = findSafeSpans(normalized, sk);
+      }
       const start = match.index;
       const end = start + match[0].length;
       const covered = safeSpans.some(([s, e]) => s <= start && end <= e);
@@ -736,21 +910,17 @@ function hasUncoveredSubstringMatch(
 
 function matchesExactProfanity(normalized: string, includeVowelless: boolean): boolean {
   if (!normalized || normalized.length < 3) return false;
-  if (SAFE_ALLOWLIST_EXACT_RE.test(normalized)) return false;
 
-  const tokenRe = includeVowelless ? TOKEN_EXACT_WITH_VOWELLESS_RE : TOKEN_EXACT_RE;
-  if (tokenRe.test(normalized)) {
-    return true;
-  }
+  const sk = toSkeleton(normalized);
+  if (isExactSafeAllowlisted(normalized, sk)) return false;
 
-  // Also check exact match against substring list (handles trailing-digit whole tokens like "Sh17" / "Pen15")
-  const regexList = includeVowelless
-    ? [...SUBSTRING_REGEXES, ...VOWELLESS_SUBSTRING_REGEXES]
-    : SUBSTRING_REGEXES;
-  for (const re of regexList) {
-    re.lastIndex = 0;
-    const match = re.exec(normalized);
-    if (match && match.index === 0 && match[0].length === normalized.length) {
+  const { exactProfanityBySkeleton } = getCompiledIndex();
+  const candidates = exactProfanityBySkeleton.get(sk);
+  if (!candidates) return false;
+
+  for (const entry of candidates) {
+    if (!includeVowelless && entry.vowelless) continue;
+    if (getExactWordRegex(entry.word).test(normalized)) {
       return true;
     }
   }
@@ -800,9 +970,11 @@ export function containsProfanity(rawInput: string): boolean {
   if (!cleaned) return false;
 
   // 1. Catch asterisk/hash-censored swears like "f*ck", "f**k", "sh*t", "c*nt"
-  for (const pattern of CENSORED_PATTERNS) {
-    if (pattern.test(cleaned)) {
-      return true;
+  if (cleaned.includes('*') || cleaned.includes('#')) {
+    for (const pattern of CENSORED_PATTERNS) {
+      if (pattern.test(cleaned)) {
+        return true;
+      }
     }
   }
 
@@ -831,8 +1003,8 @@ export function containsProfanity(rawInput: string): boolean {
     // If the full token (with or without outer digits) is wholly allowlisted (e.g., "VanDyke", "Peacock", "P3acock"),
     // skip camelCase sub-splitting and digit-stripping on this token.
     const isWhollyAllowlisted =
-      (tokenFullLeet && SAFE_ALLOWLIST_EXACT_RE.test(tokenFullLeet)) ||
-      (tokenCoreFullLeet && SAFE_ALLOWLIST_EXACT_RE.test(tokenCoreFullLeet));
+      (tokenFullLeet && isExactSafeAllowlisted(tokenFullLeet)) ||
+      (tokenCoreFullLeet && isExactSafeAllowlisted(tokenCoreFullLeet));
 
     if (!isWhollyAllowlisted) {
       // Check camelCase sub-tokens (e.g., "BigAss", "HotSex", "BigSh17", "PeacockF1u2c3k")
@@ -852,8 +1024,8 @@ export function containsProfanity(rawInput: string): boolean {
             return true;
           }
           const subWhollyAllowlisted =
-            (subFull && SAFE_ALLOWLIST_EXACT_RE.test(subFull)) ||
-            (subCore && SAFE_ALLOWLIST_EXACT_RE.test(subCore));
+            (subFull && isExactSafeAllowlisted(subFull)) ||
+            (subCore && isExactSafeAllowlisted(subCore));
           if (!subWhollyAllowlisted) {
             const subLetters = normalizeLettersOnly(sub);
             if (
