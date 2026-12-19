@@ -1,6 +1,17 @@
 # Revalidate HTML pages, manifests, and version.json on every load so new deploys appear immediately
 /*
   Cache-Control: public, max-age=0, must-revalidate
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://wordfrogwordoftheday.superjeffc.com https://wordfrogleaderboard.superjeffc.com https://word-frog-dictionary-api.superjeffc.workers.dev; worker-src 'self'; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'
+
+# Always check service worker updates fresh
+/sw.js
+  ! Cache-Control
+  Cache-Control: no-cache
 
 # Content-hashed Expo JS/CSS bundles and static assets can be cached immutably for 1 year
 /_expo/static/*
