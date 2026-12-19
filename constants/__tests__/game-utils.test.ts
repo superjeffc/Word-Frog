@@ -53,6 +53,52 @@ describe('game-utils', () => {
       const hinted = calculateScoreDetails(5, 1, 1, 0);
       expect(hinted.hintPenalty).toBe(650);
       expect(hinted.score).toBeLessThan(0);
+
+      // Even a high-turn slow no-hint solve stays positive and beats a Turn-1 hinted solve
+      const slowNoHint = calculateScoreDetails(6, 25, 0, 86400);
+      expect(slowNoHint.score).toBeGreaterThan(0);
+      expect(slowNoHint.score).toBeGreaterThan(hinted.score);
+    });
+
+    it('uses non-overlapping reciprocal bands (M=100) for turns at or beyond wordLength', () => {
+      // 6-letter word: Turn 6 -> (50, 100], Turn 7 -> (33.33, 50], Turn 8 -> (25, 33.33]
+      const turn5Slow = calculateScoreDetails(6, 5, 0, 86400);
+      const turn6Instant = calculateScoreDetails(6, 6, 0, 0);
+      const turn6Slow = calculateScoreDetails(6, 6, 0, 86400);
+      const turn7Instant = calculateScoreDetails(6, 7, 0, 0);
+      const turn7Slow = calculateScoreDetails(6, 7, 0, 86400);
+      const turn8Instant = calculateScoreDetails(6, 8, 0, 0);
+
+      expect(turn6Instant.turnScore).toBeCloseTo(50, 5);
+      expect(turn6Instant.timeBonus).toBeCloseTo(50, 5);
+      expect(turn6Instant.scoreDisplay).toBe('100.00');
+
+      expect(turn7Instant.turnScore).toBeCloseTo(100 / 3, 5);
+      expect(turn7Instant.timeBonus).toBeCloseTo(50 / 3, 5);
+      expect(turn7Instant.scoreDisplay).toBe('50.00');
+
+      expect(turn8Instant.scoreDisplay).toBe('33.33');
+
+      // Fewer turns strictly outrank more turns even if the earlier turn took 24 hours and the next took 0s
+      expect(turn5Slow.score).toBeGreaterThan(turn6Instant.score);
+      expect(turn6Slow.score).toBeGreaterThan(turn7Instant.score);
+      expect(turn7Slow.score).toBeGreaterThan(turn8Instant.score);
+
+      // Faster solves still beat slower solves within the same turn tier
+      const turn6Fast = calculateScoreDetails(6, 6, 0, 30);
+      expect(turn6Fast.score).toBeCloseTo(70.0695, 3);
+      expect(turn6Fast.score).toBeGreaterThan(turn6Slow.score);
+    });
+
+    it('preserves strict turn ordering for hinted solves across wordLength boundary', () => {
+      const hintedTurn5Slow = calculateScoreDetails(6, 5, 1, 86400);
+      const hintedTurn6Fast = calculateScoreDetails(6, 6, 1, 0);
+      const hintedTurn6Slow = calculateScoreDetails(6, 6, 1, 86400);
+      const hintedTurn7Fast = calculateScoreDetails(6, 7, 1, 0);
+
+      expect(hintedTurn5Slow.score).toBeLessThan(0);
+      expect(hintedTurn5Slow.score).toBeGreaterThan(hintedTurn6Fast.score);
+      expect(hintedTurn6Slow.score).toBeGreaterThan(hintedTurn7Fast.score);
     });
   });
 
@@ -190,9 +236,24 @@ describe('game-utils', () => {
       expect(details.isEstimated).toBe(true);
     });
 
-    it('shows wordLength+ turns when legacy no-hint score has zero turn score', () => {
+    it('reconstructs exact turns and time for reciprocal overflow scores without stored fields', () => {
       const generated = calculateScoreDetails(5, 6, 0, 45);
       const details = resolveLeaderboardSolveDetails({ score: generated.score }, 5);
+      expect(details.turnsLabel).toBe('6');
+      expect(details.timeLabel).toBe('45s');
+      expect(details.hintsLabel).toBe('None');
+      expect(details.isEstimated).toBe(true);
+
+      const exactBoundary = calculateScoreDetails(6, 6, 0, 0);
+      const boundaryDetails = resolveLeaderboardSolveDetails({ score: exactBoundary.score }, 6);
+      expect(boundaryDetails.turnsLabel).toBe('6');
+      expect(boundaryDetails.timeLabel).toBe('0s');
+    });
+
+    it('shows wordLength+ turns when legacy no-hint score has zero turn score', () => {
+      // Legacy pre-reciprocal score for 45s with 0 turnScore: 10 / (1 + log10(46)) ≈ 3.7555
+      const legacyZeroTurnScore = 10 / (1 + Math.log10(46));
+      const details = resolveLeaderboardSolveDetails({ score: legacyZeroTurnScore }, 5);
       expect(details.turnsLabel).toBe('5+');
       expect(details.timeLabel).toBe('45s');
       expect(details.isEstimated).toBe(true);

@@ -77,15 +77,21 @@ Word Frog is architected as a cross-platform client (Web, Android, iOS) backed b
 ### Mathematical Scoring Algorithm
 Scores are computed using turn efficiency, completion time, and hint penalties:
 
-$$\text{Turn Score} = \max(0, \text{Word Length} - \text{Turn Count}) \times 100$$
+Let $t = \frac{1}{1 + \log_{10}(\text{Seconds} + 1)} \in (0, 1]$.
 
-$$\text{Time Bonus} = \frac{10}{1 + \log_{10}(\text{Seconds} + 1)}$$
+- **When $\text{Turn Count} < \text{Word Length}$:**
 
-$$\text{Base Score} = \text{Turn Score} + \text{Time Bonus}$$
+$$\text{Base Score} = (\text{Word Length} - \text{Turn Count}) \times 100 + 10t$$
+
+- **When $\text{Turn Count} \ge \text{Word Length}$** (let $e = \text{Turn Count} - \text{Word Length} \ge 0$):
+
+$$\text{Base Score} = \frac{100}{e + 2} + \left(\frac{100}{e + 1} - \frac{100}{e + 2}\right) t$$
+
+- **With Hints:**
 
 $$\text{Final Score (with Hints)} = \text{Base Score} - \left((\text{Word Length} \times 100) + 100\right) - (\text{Hint Count} \times 50)$$
 
-> **Design Choice**: Turn score is weighted exponentially higher than speed ($100$ pts per turn margin). Time bonus acts purely as a logarithmic tie-breaker. Using hints guarantees placement below all no-hint solvers.
+> **Design Choice**: Fewer turns always outrank more turns regardless of elapsed time — even for turns at or beyond the word length, which map into non-overlapping positive reciprocal bands $\left(\frac{100}{e+2}, \frac{100}{e+1}\right]$. Speed acts purely as a logarithmic tie-breaker within each turn tier, and using hints guarantees placement below all no-hint solvers.
 
 ---
 

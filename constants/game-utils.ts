@@ -120,6 +120,8 @@ export interface ScoreBreakdown {
   hintPenalty: number;
 }
 
+const OVERFLOW_TURN_BAND_SCALE = 100;
+
 export function calculateScoreDetails(
   wordLength: number,
   turnCount: number,
@@ -128,9 +130,25 @@ export function calculateScoreDetails(
 ): ScoreBreakdown {
   const safeSeconds = Math.max(0, elapsedSeconds);
   const maxGuesses = wordLength || 1;
+  const speedFactor = 1 / (1 + Math.log10(safeSeconds + 1));
 
-  const turnScore = Math.max(0, maxGuesses - turnCount) * 100;
-  const timeBonus = 10 / (1 + Math.log10(safeSeconds + 1));
+  let turnScore: number;
+  let timeBonus: number;
+
+  if (turnCount < maxGuesses) {
+    turnScore = (maxGuesses - turnCount) * 100;
+    timeBonus = 10 * speedFactor;
+  } else {
+    // Reciprocal bands (100/(e+2), 100/(e+1)] guarantee every extra turn
+    // strictly outranks the next regardless of time while staying positive (> 0)
+    // so no-hint solves always beat hinted solves (< 0).
+    const extraTurns = turnCount - maxGuesses;
+    const bandFloor = OVERFLOW_TURN_BAND_SCALE / (extraTurns + 2);
+    const bandCeiling = OVERFLOW_TURN_BAND_SCALE / (extraTurns + 1);
+    turnScore = bandFloor;
+    timeBonus = (bandCeiling - bandFloor) * speedFactor;
+  }
+
   let hintPenalty = 0;
   let finalScore = turnScore + timeBonus;
 
@@ -293,16 +311,38 @@ export function resolveLeaderboardSolveDetails(
   // Fallback estimation for legacy rows without stored turns/elapsed_seconds
   const score = Number.isFinite(entry.score) ? entry.score : 0;
   const usedHints = hasStoredHints ? entry.hints! > 0 : score < 0;
+  const isReciprocalOverflowScore =
+    !usedHints && score > 10.001 && score <= OVERFLOW_TURN_BAND_SCALE;
 
-  let estimatedSeconds: number | null = hasStoredTime ? Math.max(0, Math.round(entry.elapsed_seconds!)) : null;
+  let estimatedSeconds: number | null = hasStoredTime
+    ? Math.max(0, Math.round(entry.elapsed_seconds!))
+    : null;
   if (estimatedSeconds === null && score !== 0) {
-    const baseStep = score < 0 ? 50 : 100;
-    const timeBonus = score - Math.floor(score / baseStep) * baseStep;
-    if (timeBonus > 0.001 && timeBonus <= 10.001) {
-      const clampedBonus = Math.min(10, timeBonus);
-      const seconds = Math.round(Math.pow(10, 10 / clampedBonus - 1) - 1);
-      if (Number.isFinite(seconds) && seconds >= 0 && seconds <= 86400 * 7) {
-        estimatedSeconds = seconds;
+    if (isReciprocalOverflowScore) {
+      const extraTurns = Math.max(
+        0,
+        Math.floor(OVERFLOW_TURN_BAND_SCALE / score + 1e-9) - 1
+      );
+      const bandFloor = OVERFLOW_TURN_BAND_SCALE / (extraTurns + 2);
+      const bandCeiling = OVERFLOW_TURN_BAND_SCALE / (extraTurns + 1);
+      const bandWidth = bandCeiling - bandFloor;
+      const speedFactor = bandWidth > 0 ? (score - bandFloor) / bandWidth : 0;
+      if (speedFactor > 0.0001 && speedFactor <= 1.0001) {
+        const clampedSpeed = Math.min(1, speedFactor);
+        const seconds = Math.round(Math.pow(10, 1 / clampedSpeed - 1) - 1);
+        if (Number.isFinite(seconds) && seconds >= 0 && seconds <= 86400 * 7) {
+          estimatedSeconds = seconds;
+        }
+      }
+    } else {
+      const baseStep = score < 0 ? 50 : 100;
+      const timeBonus = score - Math.floor(score / baseStep) * baseStep;
+      if (timeBonus > 0.001 && timeBonus <= 10.001) {
+        const clampedBonus = Math.min(10, timeBonus);
+        const seconds = Math.round(Math.pow(10, 10 / clampedBonus - 1) - 1);
+        if (Number.isFinite(seconds) && seconds >= 0 && seconds <= 86400 * 7) {
+          estimatedSeconds = seconds;
+        }
       }
     }
   }
@@ -311,14 +351,22 @@ export function resolveLeaderboardSolveDetails(
   if (hasStoredTurns) {
     turnsLabel = String(Math.max(1, Math.round(entry.turns!)));
   } else if (!usedHints && score > 0 && wordLength && wordLength > 0) {
-    const turnScore = Math.floor(score / 100) * 100;
-    if (turnScore >= 100) {
-      const inferredTurns = wordLength - Math.round(turnScore / 100);
-      if (inferredTurns >= 1) {
-        turnsLabel = String(inferredTurns);
-      }
+    if (isReciprocalOverflowScore) {
+      const extraTurns = Math.max(
+        0,
+        Math.floor(OVERFLOW_TURN_BAND_SCALE / score + 1e-9) - 1
+      );
+      turnsLabel = String(wordLength + extraTurns);
     } else {
-      turnsLabel = `${wordLength}+`;
+      const turnScore = Math.floor(score / 100) * 100;
+      if (turnScore >= 100) {
+        const inferredTurns = wordLength - Math.round(turnScore / 100);
+        if (inferredTurns >= 1) {
+          turnsLabel = String(inferredTurns);
+        }
+      } else {
+        turnsLabel = `${wordLength}+`;
+      }
     }
   }
 
