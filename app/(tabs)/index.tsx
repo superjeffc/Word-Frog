@@ -1628,15 +1628,34 @@ export default function App() {
 
               <View style={[styles.continueSection, { borderTopColor: palette.divider }]}>
                 <Text style={[styles.continueText, { color: palette.textSecondary }]}>
-                  Want to keep playing? Train with unlimited random words!
+                  Want to keep playing? Race the 60s Daily Rush or train in Practice!
                 </Text>
-                <TouchableOpacity
-                  style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                  onPress={() => router.navigate('/practice')}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.primaryBtnText}>PLAY PRACTICE MODE</Text>
-                </TouchableOpacity>
+                <View style={styles.continueButtonsRow}>
+                  <TouchableOpacity
+                    style={[styles.continuePrimaryBtn, { backgroundColor: palette.accent }]}
+                    onPress={() => router.navigate('/rush' as any)}
+                    accessibilityRole="button"
+                    testID="daily-solved-rush-btn"
+                  >
+                    <AppIcon name="zap" size={15} color="#ffffff" />
+                    <Text style={styles.primaryBtnText}>DAILY RUSH</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.continueSecondaryBtn,
+                      {
+                        backgroundColor: palette.accentSoftBg,
+                        borderColor: palette.accentSoftBorder,
+                      },
+                    ]}
+                    onPress={() => router.navigate('/practice')}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.continueSecondaryText, { color: palette.accentText }]}>
+                      PRACTICE
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </View>
           ) : (
@@ -1810,15 +1829,34 @@ export default function App() {
 
                     <View style={[styles.continueSection, { borderTopColor: palette.divider }]}>
                       <Text style={[styles.continueText, { color: palette.textSecondary }]}>
-                        {"Solved today's word? Keep the fun going with a random word!"}
+                        {"Solved today's word? Keep leaping in the 60s Daily Rush!"}
                       </Text>
-                      <TouchableOpacity
-                        style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                        onPress={() => router.navigate('/practice')}
-                        accessibilityRole="button"
-                      >
-                        <Text style={styles.primaryBtnText}>PLAY RANDOM WORD</Text>
-                      </TouchableOpacity>
+                      <View style={styles.continueButtonsRow}>
+                        <TouchableOpacity
+                          style={[styles.continuePrimaryBtn, { backgroundColor: palette.accent }]}
+                          onPress={() => router.navigate('/rush' as any)}
+                          accessibilityRole="button"
+                          testID="daily-win-rush-btn"
+                        >
+                          <AppIcon name="zap" size={15} color="#ffffff" />
+                          <Text style={styles.primaryBtnText}>DAILY RUSH</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[
+                            styles.continueSecondaryBtn,
+                            {
+                              backgroundColor: palette.accentSoftBg,
+                              borderColor: palette.accentSoftBorder,
+                            },
+                          ]}
+                          onPress={() => router.navigate('/practice')}
+                          accessibilityRole="button"
+                        >
+                          <Text style={[styles.continueSecondaryText, { color: palette.accentText }]}>
+                            PRACTICE
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   </View>
                 ) : (
@@ -2301,6 +2339,37 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     fontWeight: '600',
     lineHeight: 18,
+  },
+  continueButtonsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    width: '100%',
+  },
+  continuePrimaryBtn: {
+    flex: 1.25,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+  },
+  continueSecondaryBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1.5,
+  },
+  continueSecondaryText: {
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
   primaryBtn: {
     paddingVertical: 10,

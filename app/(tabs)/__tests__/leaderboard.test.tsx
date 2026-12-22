@@ -11,6 +11,7 @@ import {
 import LeaderboardScreen from '../leaderboard';
 
 let mockFocusEffectCallback: (() => void | (() => void)) | null = null;
+let mockSearchParams: Record<string, string | undefined> = {};
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -18,6 +19,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 jest.mock('expo-router', () => ({
   router: { navigate: jest.fn() },
+  useLocalSearchParams: () => mockSearchParams,
   useFocusEffect: (cb: () => void | (() => void)) => {
     const ReactModule = jest.requireActual<typeof import('react')>('react');
     ReactModule.useEffect(() => {
@@ -45,6 +47,7 @@ describe('LeaderboardScreen player identity matching', () => {
   beforeEach(async () => {
     originalFetch = global.fetch;
     mockFocusEffectCallback = null;
+    mockSearchParams = {};
     await AsyncStorage.clear();
   });
 
@@ -311,5 +314,57 @@ describe('LeaderboardScreen player identity matching', () => {
       (global as any).document = originalDocument;
       (global as any).window = originalWindow;
     }
+  });
+
+  it('switches to Daily Rush leaderboard tab and expands Rush run metrics', async () => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/rush-leaderboard')) {
+        return {
+          ok: true,
+          json: async () => ({
+            players: [
+              {
+                username: 'SpeedyFrog#RUS123',
+                score: 1425,
+                words_solved: 7,
+                best_streak: 5,
+                guesses: 19,
+                peeks: 1,
+                skips: 0,
+                duration_seconds: 104,
+              },
+            ],
+            stats: { total_today: 8, total_all_time: 120 },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          players: [{ username: 'DailyFrog#DAY001', score: 305.5, turns: 2, elapsed_seconds: 14, hints: 0 }],
+          stats: { total_today: 5, total_all_time: 80 },
+        }),
+      };
+    }) as any;
+
+    const { findByTestId, findByText, getByTestId, unmount } = await render(<LeaderboardScreen />);
+
+    expect(await findByText('DailyFrog')).toBeTruthy();
+
+    await fireEvent.press(getByTestId('leaderboard-tab-rush'));
+
+    expect(await findByText('SpeedyFrog')).toBeTruthy();
+    expect(await findByText('1,425')).toBeTruthy();
+    expect(await findByText('7w')).toBeTruthy();
+    expect(await findByText('Rush Runs Today')).toBeTruthy();
+
+    const rushRow = await findByTestId('leaderboard-row-top-0-SpeedyFrog#RUS123');
+    await fireEvent.press(rushRow);
+    await findByTestId('leaderboard-details-top-0-SpeedyFrog#RUS123');
+    expect(await findByText('1m 44s')).toBeTruthy();
+    expect(await findByText('Peeks: 1 · Skips: 0')).toBeTruthy();
+
+    await unmount();
   });
 });

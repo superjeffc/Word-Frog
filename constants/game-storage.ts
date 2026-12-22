@@ -1,11 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { getIdentityKey } from '@/constants/player-identity';
+import type { RushMode, RushWordHistoryItem } from '@/constants/rush-utils';
 
 export const DAILY_PROGRESS_KEY = 'word_frog_daily_progress_v1';
 export const DAILY_COMPLETIONS_KEY = 'word_frog_daily_completions_v1';
 export const PLAYER_STATS_KEY = 'word_frog_player_stats_v1';
 export const PRACTICE_STATS_KEY = 'word_frog_practice_stats_v1';
+export const RUSH_PROGRESS_KEY = 'word_frog_rush_progress_v1';
+export const RUSH_COMPLETIONS_KEY = 'word_frog_rush_completions_v1';
+export const RUSH_STATS_KEY = 'word_frog_rush_stats_v1';
 
 const GUEST_KEY = '__guest__';
 
@@ -55,6 +59,58 @@ export interface PracticeStats {
   bestStreak: number;
   totalSolved: number;
 }
+
+export interface RushProgressState {
+  date: string;
+  deck: string[];
+  wordIndex: number;
+  revealedPrefix: string;
+  usedWords: string[];
+  wordGuesses: number;
+  score: number;
+  wordsSolved: number;
+  currentStreak: number;
+  bestStreak: number;
+  totalGuesses: number;
+  peeks: number;
+  skips: number;
+  startedAtMs: number;
+  endsAtMs: number;
+  history: RushWordHistoryItem[];
+}
+
+export interface RushCompletionSummary {
+  mode: RushMode;
+  date: string;
+  score: number;
+  wordsSolved: number;
+  bestStreak: number;
+  guesses: number;
+  peeks: number;
+  skips: number;
+  durationSeconds: number;
+  history: RushWordHistoryItem[];
+}
+
+export interface RushPlayerStats {
+  dailyRunsPlayed: number;
+  bestDailyScore: number;
+  bestDailyWords: number;
+  bestRandomScore: number;
+  bestRandomWords: number;
+  bestStreak: number;
+  totalWordsSolved: number;
+}
+
+const EMPTY_RUSH_STATS: RushPlayerStats = {
+  dailyRunsPlayed: 0,
+  bestDailyScore: 0,
+  bestDailyWords: 0,
+  bestRandomScore: 0,
+  bestRandomWords: 0,
+  bestStreak: 0,
+  totalWordsSolved: 0,
+};
 
 function resolveStatsBucket(identityName?: string): string {
   const key = identityName ? getIdentityKey(identityName) : '';
@@ -293,6 +349,122 @@ export async function recordPracticeResult(solved: boolean): Promise<PracticeSta
 
   try {
     await AsyncStorage.setItem(PRACTICE_STATS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
+
+// --- Daily Rush Progress, Completion & Stats ---
+
+export async function loadRushProgress(targetDate: string): Promise<RushProgressState | null> {
+  const saved = await readJson<RushProgressState | null>(RUSH_PROGRESS_KEY, null);
+  if (!saved || saved.date !== targetDate || !Array.isArray(saved.deck) || saved.deck.length === 0) {
+    return null;
+  }
+  return saved;
+}
+
+export async function saveRushProgress(progress: RushProgressState): Promise<void> {
+  try {
+    await AsyncStorage.setItem(RUSH_PROGRESS_KEY, JSON.stringify(progress));
+  } catch {
+    // Ignore storage quota/write errors
+  }
+}
+
+export async function clearRushProgress(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(RUSH_PROGRESS_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+type RushCompletionStore = Record<string, Record<string, RushCompletionSummary>>;
+
+export async function saveRushCompletion(
+  identityName: string,
+  summary: RushCompletionSummary
+): Promise<void> {
+  try {
+    const store = await readJson<RushCompletionStore>(RUSH_COMPLETIONS_KEY, {});
+    const bucket = resolveStatsBucket(identityName);
+    const existingBucket = store[bucket] || {};
+    existingBucket[summary.date] = summary;
+
+    const sortedDates = Object.keys(existingBucket).sort().slice(-30);
+    const trimmed: Record<string, RushCompletionSummary> = {};
+    for (const d of sortedDates) {
+      trimmed[d] = existingBucket[d];
+    }
+
+    store[bucket] = trimmed;
+    await AsyncStorage.setItem(RUSH_COMPLETIONS_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore
+  }
+}
+
+export async function loadRushCompletion(
+  identityName: string,
+  targetDate: string
+): Promise<RushCompletionSummary | null> {
+  const store = await readJson<RushCompletionStore>(RUSH_COMPLETIONS_KEY, {});
+  const bucket = resolveStatsBucket(identityName);
+  if (store[bucket]?.[targetDate]) {
+    return store[bucket][targetDate];
+  }
+  if (bucket !== GUEST_KEY && store[GUEST_KEY]?.[targetDate]) {
+    return store[GUEST_KEY][targetDate];
+  }
+  return null;
+}
+
+type RushStatsStore = Record<string, RushPlayerStats>;
+
+export async function loadRushStats(identityName: string): Promise<RushPlayerStats> {
+  const store = await readJson<RushStatsStore>(RUSH_STATS_KEY, {});
+  const bucket = resolveStatsBucket(identityName);
+  const found = store[bucket];
+  if (!found) return { ...EMPTY_RUSH_STATS };
+  return { ...EMPTY_RUSH_STATS, ...found };
+}
+
+export async function recordRushStats(
+  identityName: string,
+  summary: Pick<RushCompletionSummary, 'mode' | 'score' | 'wordsSolved' | 'bestStreak'>
+): Promise<RushPlayerStats> {
+  const store = await readJson<RushStatsStore>(RUSH_STATS_KEY, {});
+  const bucket = resolveStatsBucket(identityName);
+  const current: RushPlayerStats = { ...EMPTY_RUSH_STATS, ...(store[bucket] || {}) };
+
+  const next: RushPlayerStats = {
+    dailyRunsPlayed:
+      summary.mode === 'daily' ? current.dailyRunsPlayed + 1 : current.dailyRunsPlayed,
+    bestDailyScore:
+      summary.mode === 'daily'
+        ? Math.max(current.bestDailyScore, summary.score)
+        : current.bestDailyScore,
+    bestDailyWords:
+      summary.mode === 'daily'
+        ? Math.max(current.bestDailyWords, summary.wordsSolved)
+        : current.bestDailyWords,
+    bestRandomScore:
+      summary.mode === 'random'
+        ? Math.max(current.bestRandomScore, summary.score)
+        : current.bestRandomScore,
+    bestRandomWords:
+      summary.mode === 'random'
+        ? Math.max(current.bestRandomWords, summary.wordsSolved)
+        : current.bestRandomWords,
+    bestStreak: Math.max(current.bestStreak, summary.bestStreak),
+    totalWordsSolved: current.totalWordsSolved + summary.wordsSolved,
+  };
+
+  store[bucket] = next;
+  try {
+    await AsyncStorage.setItem(RUSH_STATS_KEY, JSON.stringify(store));
   } catch {
     // Ignore
   }

@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,6 +17,7 @@ import { SeoHead } from '@/components/seo-head';
 import { AppIcon } from '@/components/ui/app-icon';
 import {
   formatDisplayDate,
+  formatElapsedTime,
   resolveLeaderboardSolveDetails,
 } from '@/constants/game-utils';
 import {
@@ -24,6 +25,7 @@ import {
   getCleanName,
   isSamePlayerIdentity,
 } from '@/constants/player-identity';
+import { formatRushScore } from '@/constants/rush-utils';
 import { ROUTE_SEO } from '@/constants/seo';
 import { MAX_CONTENT_WIDTH } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/theme-context';
@@ -36,12 +38,22 @@ const WORD_LENGTH_FETCH_TIMEOUT_MS = 5000;
 const RESUME_REFRESH_DEBOUNCE_MS = 15000;
 const STUCK_IN_FLIGHT_RETRY_MS = 1500;
 
+type LeaderboardMode = 'daily' | 'rush';
+
 interface LeaderboardPlayer {
   username: string;
   score: number;
+  // Daily Classic fields
   turns?: number | null;
   elapsed_seconds?: number | null;
   hints?: number | null;
+  // Daily Rush fields
+  words_solved?: number | null;
+  best_streak?: number | null;
+  guesses?: number | null;
+  peeks?: number | null;
+  skips?: number | null;
+  duration_seconds?: number | null;
 }
 
 interface UserRankInfo extends LeaderboardPlayer {
@@ -57,15 +69,21 @@ interface LeaderboardPayload {
   user_rank?: UserRankInfo | null;
 }
 
+const EMPTY_PAYLOAD: LeaderboardPayload = {
+  players: [],
+  stats: { total_today: 0, total_all_time: 0 },
+  user_rank: null,
+};
+
 const LeaderboardScreen = () => {
   const { palette, isChristmas } = useAppTheme();
   const insets = useSafeInsets();
+  const searchParams = useLocalSearchParams<{ tab?: string }>();
 
-  const [data, setData] = useState<LeaderboardPayload>({
-    players: [],
-    stats: { total_today: 0, total_all_time: 0 },
-    user_rank: null,
-  });
+  const initialMode: LeaderboardMode = searchParams?.tab === 'rush' ? 'rush' : 'daily';
+
+  const [boardMode, setBoardMode] = useState<LeaderboardMode>(initialMode);
+  const [data, setData] = useState<LeaderboardPayload>(EMPTY_PAYLOAD);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [fetchError, setFetchError] = useState(false);
@@ -81,6 +99,7 @@ const LeaderboardScreen = () => {
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasLoadedRef = useRef(false);
   const isMountedRef = useRef(true);
+  const boardModeRef = useRef<LeaderboardMode>(initialMode);
   const fetchedWordLenDateRef = useRef<string | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
   const inFlightStartedAtRef = useRef<number | null>(null);
@@ -116,7 +135,8 @@ const LeaderboardScreen = () => {
   }, []);
 
   const fetchLeaderboard = useCallback(
-    async (playerIdentity?: string) => {
+    async (playerIdentity?: string, modeOverride?: LeaderboardMode) => {
+      const targetMode = modeOverride ?? boardModeRef.current;
       const requestId = ++requestIdRef.current;
       activeAbortRef.current?.abort();
 
@@ -139,7 +159,8 @@ const LeaderboardScreen = () => {
         const usernameQuery = playerIdentity
           ? `&username=${encodeURIComponent(playerIdentity)}`
           : '';
-        const endpoint = `/leaderboard?date=${localDate}&v=2${usernameQuery}`;
+        const path = targetMode === 'rush' ? '/rush-leaderboard' : '/leaderboard';
+        const endpoint = `${path}?date=${localDate}&v=2${usernameQuery}`;
 
         const response = await fetch(`${API_URL}${endpoint}`, {
           ...(controller ? { signal: controller.signal } : {}),
@@ -166,11 +187,13 @@ const LeaderboardScreen = () => {
           user_rank: userRank,
         });
 
-        // Only fetch today's word length in the background if any entry lacks stored turns
-        const needsLegacyEstimate =
-          players.some((p) => p.turns == null) || Boolean(userRank && userRank.turns == null);
-        if (needsLegacyEstimate) {
-          fetchTodayWordLength(localDate);
+        // Only fetch today's word length in the background for Daily Classic legacy estimates
+        if (targetMode === 'daily') {
+          const needsLegacyEstimate =
+            players.some((p) => p.turns == null) || Boolean(userRank && userRank.turns == null);
+          if (needsLegacyEstimate) {
+            fetchTodayWordLength(localDate);
+          }
         }
 
         hasLoadedRef.current = true;
@@ -209,6 +232,25 @@ const LeaderboardScreen = () => {
     [fetchTodayWordLength]
   );
 
+  // Respect explicit route param changes (e.g. navigating from Rush Recap -> Rush Ranks)
+  useEffect(() => {
+    if (searchParams?.tab === 'rush' && boardModeRef.current !== 'rush') {
+      boardModeRef.current = 'rush';
+      setBoardMode('rush');
+      setExpandedRowKey(null);
+      hasLoadedRef.current = false;
+      setData(EMPTY_PAYLOAD);
+      fetchLeaderboard(savedNameRef.current, 'rush');
+    } else if (searchParams?.tab === 'daily' && boardModeRef.current !== 'daily') {
+      boardModeRef.current = 'daily';
+      setBoardMode('daily');
+      setExpandedRowKey(null);
+      hasLoadedRef.current = false;
+      setData(EMPTY_PAYLOAD);
+      fetchLeaderboard(savedNameRef.current, 'daily');
+    }
+  }, [searchParams?.tab, fetchLeaderboard]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -232,12 +274,12 @@ const LeaderboardScreen = () => {
             if (!active) return;
             savedNameRef.current = name;
             setSavedName(name);
-            fetchLeaderboard(name);
+            fetchLeaderboard(name, boardModeRef.current);
           })
           .catch(() => {
             if (!active) return;
             savedNameRef.current = '';
-            fetchLeaderboard('');
+            fetchLeaderboard('', boardModeRef.current);
           });
       };
 
@@ -311,6 +353,19 @@ const LeaderboardScreen = () => {
     }, [fetchLeaderboard])
   );
 
+  const handleSelectMode = (nextMode: LeaderboardMode) => {
+    if (nextMode === boardMode) return;
+    boardModeRef.current = nextMode;
+    setBoardMode(nextMode);
+    setExpandedRowKey(null);
+    hasLoadedRef.current = false;
+    setData(EMPTY_PAYLOAD);
+    setLoading(true);
+    setFetchError(false);
+    fetchErrorRef.current = false;
+    fetchLeaderboard(savedNameRef.current, nextMode);
+  };
+
   const onRefresh = useCallback(() => {
     if (hasLoadedRef.current) {
       setRefreshing(true);
@@ -318,7 +373,7 @@ const LeaderboardScreen = () => {
       setLoading(true);
       setRefreshing(false);
     }
-    fetchLeaderboard(savedNameRef.current);
+    fetchLeaderboard(savedNameRef.current, boardModeRef.current);
   }, [fetchLeaderboard]);
 
   const formatDisplayName = (rawName: string): string => getCleanName(rawName);
@@ -342,14 +397,23 @@ const LeaderboardScreen = () => {
     podiumColor: string | null
   ) => {
     const displayName = formatDisplayName(item.username);
-    const displayScore =
-      item.score !== undefined && item.score !== null ? item.score.toFixed(2) : '0.00';
+    const isRush = boardMode === 'rush';
+    const displayScore = isRush
+      ? formatRushScore(item.score ?? 0)
+      : item.score !== undefined && item.score !== null
+      ? item.score.toFixed(2)
+      : '0.00';
     const exactScore =
       item.score !== undefined && item.score !== null ? item.score.toFixed(4) : '0.0000';
     const isExpanded = expandedRowKey === rowKey;
-    const details = isExpanded
-      ? resolveLeaderboardSolveDetails(item, todayWordLength)
-      : null;
+    const details =
+      isExpanded && !isRush ? resolveLeaderboardSolveDetails(item, todayWordLength) : null;
+    const rushWordsSolved = item.words_solved ?? 0;
+    const rushBestStreak = item.best_streak ?? 0;
+    const rushGuesses = item.guesses ?? 0;
+    const rushPeeks = item.peeks ?? 0;
+    const rushSkips = item.skips ?? 0;
+    const rushDuration = item.duration_seconds ?? 60;
 
     return (
       <TouchableOpacity
@@ -357,7 +421,11 @@ const LeaderboardScreen = () => {
         onPress={() => toggleRow(rowKey)}
         accessibilityRole="button"
         accessibilityState={{ expanded: isExpanded }}
-        accessibilityLabel={`${displayName}, rank ${rankNumber}, score ${displayScore}. Tap for turn and time details.`}
+        accessibilityLabel={
+          isRush
+            ? `${displayName}, rank ${rankNumber}, ${displayScore} points, ${rushWordsSolved} words. Tap for run details.`
+            : `${displayName}, rank ${rankNumber}, score ${displayScore}. Tap for turn and time details.`
+        }
         testID={`leaderboard-row-${rowKey}`}
         style={[
           styles.rowCard,
@@ -407,6 +475,18 @@ const LeaderboardScreen = () => {
           </View>
 
           <View style={styles.scoreCluster}>
+            {isRush ? (
+              <View
+                style={[
+                  styles.wordsPill,
+                  { backgroundColor: palette.accentSoftBg, borderColor: palette.accentSoftBorder },
+                ]}
+              >
+                <Text style={[styles.wordsPillText, { color: palette.accentText }]}>
+                  {rushWordsSolved}w
+                </Text>
+              </View>
+            ) : null}
             <Text style={[styles.scoreText, { color: palette.accentText }]}>{displayScore}</Text>
             <AppIcon
               name={isExpanded ? 'chevron-up' : 'chevron-down'}
@@ -416,7 +496,47 @@ const LeaderboardScreen = () => {
           </View>
         </View>
 
-        {isExpanded && details ? (
+        {isExpanded && isRush ? (
+          <View
+            style={[styles.detailsTray, { borderTopColor: palette.divider }]}
+            testID={`leaderboard-details-${rowKey}`}
+          >
+            <View style={styles.detailsGrid}>
+              <View style={styles.detailMetric}>
+                <Text style={[styles.detailLabel, { color: palette.textMuted }]}>Words</Text>
+                <Text style={[styles.detailValue, { color: palette.textPrimary }]}>
+                  {rushWordsSolved}
+                </Text>
+              </View>
+              <View style={[styles.detailDivider, { backgroundColor: palette.divider }]} />
+              <View style={styles.detailMetric}>
+                <Text style={[styles.detailLabel, { color: palette.textMuted }]}>Streak</Text>
+                <Text style={[styles.detailValue, { color: palette.textPrimary }]}>
+                  {rushBestStreak}
+                </Text>
+              </View>
+              <View style={[styles.detailDivider, { backgroundColor: palette.divider }]} />
+              <View style={styles.detailMetric}>
+                <Text style={[styles.detailLabel, { color: palette.textMuted }]}>Guesses</Text>
+                <Text style={[styles.detailValue, { color: palette.textPrimary }]}>
+                  {rushGuesses}
+                </Text>
+              </View>
+              <View style={[styles.detailDivider, { backgroundColor: palette.divider }]} />
+              <View style={styles.detailMetric}>
+                <Text style={[styles.detailLabel, { color: palette.textMuted }]}>Time</Text>
+                <Text style={[styles.detailValue, { color: palette.accentText }]}>
+                  {formatElapsedTime(rushDuration, 'short')}
+                </Text>
+              </View>
+            </View>
+            {rushPeeks > 0 || rushSkips > 0 ? (
+              <Text style={[styles.estimatedNote, { color: palette.textMuted }]}>
+                Peeks: {rushPeeks} · Skips: {rushSkips}
+              </Text>
+            ) : null}
+          </View>
+        ) : isExpanded && details ? (
           <View
             style={[styles.detailsTray, { borderTopColor: palette.divider }]}
             testID={`leaderboard-details-${rowKey}`}
@@ -482,6 +602,8 @@ const LeaderboardScreen = () => {
     data.user_rank && !isAlreadyInTopList && savedName && data.user_rank.rank > 10
   );
 
+  const isRushMode = boardMode === 'rush';
+
   const renderStatsHeader = () => (
     <View>
       <View
@@ -497,19 +619,25 @@ const LeaderboardScreen = () => {
           <Text style={[styles.statNumber, { color: palette.titleText }]}>
             {data.stats?.total_today || 0}
           </Text>
-          <Text style={[styles.statLabel, { color: palette.textMuted }]}>Solves Today</Text>
+          <Text style={[styles.statLabel, { color: palette.textMuted }]}>
+            {isRushMode ? 'Rush Runs Today' : 'Solves Today'}
+          </Text>
         </View>
         <View style={[styles.statDivider, { backgroundColor: palette.divider }]} />
         <View style={styles.statBox}>
           <Text style={[styles.statNumber, { color: palette.titleText }]}>
             {data.stats?.total_all_time || 0}
           </Text>
-          <Text style={[styles.statLabel, { color: palette.textMuted }]}>All Time Solves</Text>
+          <Text style={[styles.statLabel, { color: palette.textMuted }]}>
+            {isRushMode ? 'All Time Runs' : 'All Time Solves'}
+          </Text>
         </View>
       </View>
       {data.players.length > 0 ? (
         <Text style={[styles.tapHint, { color: palette.textMuted }]}>
-          Tap any score to see turns &amp; time
+          {isRushMode
+            ? 'Tap any run to see words & streak'
+            : 'Tap any score to see turns & time'}
         </Text>
       ) : null}
     </View>
@@ -519,7 +647,9 @@ const LeaderboardScreen = () => {
     if (!showPinnedUserRank || !data.user_rank) return null;
     return (
       <View style={styles.pinnedSection} testID="pinned-user-rank">
-        <Text style={[styles.pinnedLabel, { color: palette.textMuted }]}>Your Rank Today</Text>
+        <Text style={[styles.pinnedLabel, { color: palette.textMuted }]}>
+          {isRushMode ? 'Your Rush Rank Today' : 'Your Rank Today'}
+        </Text>
         {renderScoreRow(
           data.user_rank,
           data.user_rank.rank,
@@ -554,7 +684,7 @@ const LeaderboardScreen = () => {
               <Text style={[styles.title, { color: palette.titleText }]}>Leaderboard</Text>
             </View>
             <Text style={[styles.dateSubtitle, { color: palette.textMuted }]}>
-              {displayDate || 'Today'} · Top 10
+              {displayDate || 'Today'} · {isRushMode ? 'Daily Rush Top 10' : 'Top 10'}
             </Text>
           </View>
           <TouchableOpacity
@@ -570,6 +700,65 @@ const LeaderboardScreen = () => {
             ) : (
               <AppIcon name="refresh" size={20} color={palette.titleText} />
             )}
+          </TouchableOpacity>
+        </View>
+
+        {/* Daily Word vs Daily Rush switcher */}
+        <View
+          style={[
+            styles.modeSwitcher,
+            { backgroundColor: palette.inputBg, borderColor: palette.surfaceBorder },
+          ]}
+          accessibilityRole="tablist"
+        >
+          <TouchableOpacity
+            style={[
+              styles.modeSwitchBtn,
+              boardMode === 'daily' && { backgroundColor: palette.accent },
+            ]}
+            onPress={() => handleSelectMode('daily')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: boardMode === 'daily' }}
+            testID="leaderboard-tab-daily"
+          >
+            <AppIcon
+              name="calendar"
+              size={14}
+              color={boardMode === 'daily' ? '#ffffff' : palette.textSecondary}
+            />
+            <Text
+              style={[
+                styles.modeSwitchText,
+                { color: boardMode === 'daily' ? '#ffffff' : palette.textSecondary },
+              ]}
+            >
+              Daily Word
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.modeSwitchBtn,
+              boardMode === 'rush' && { backgroundColor: palette.accent },
+            ]}
+            onPress={() => handleSelectMode('rush')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: boardMode === 'rush' }}
+            testID="leaderboard-tab-rush"
+          >
+            <AppIcon
+              name="zap"
+              size={14}
+              color={boardMode === 'rush' ? '#ffffff' : palette.textSecondary}
+            />
+            <Text
+              style={[
+                styles.modeSwitchText,
+                { color: boardMode === 'rush' ? '#ffffff' : palette.textSecondary },
+              ]}
+            >
+              Daily Rush
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -605,8 +794,8 @@ const LeaderboardScreen = () => {
         <FlatList
           data={data.players}
           renderItem={renderItem}
-          extraData={`${expandedRowKey ?? ''}-${todayWordLength ?? ''}`}
-          keyExtractor={(item, index) => `${item.username}-${index}`}
+          extraData={`${boardMode}-${expandedRowKey ?? ''}-${todayWordLength ?? ''}`}
+          keyExtractor={(item, index) => `${boardMode}-${item.username}-${index}`}
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={renderStatsHeader}
           ListFooterComponent={renderFooter}
@@ -624,19 +813,27 @@ const LeaderboardScreen = () => {
                 { backgroundColor: palette.surfaceBg, borderColor: palette.surfaceBorder },
               ]}
             >
-              <AppIcon name="trophy" size={36} color={palette.accent} />
+              <AppIcon
+                name={isRushMode ? 'zap' : 'trophy'}
+                size={36}
+                color={palette.accent}
+              />
               <Text style={[styles.stateTitle, { color: palette.textPrimary }]}>
-                No solves yet today!
+                {isRushMode ? 'No Rush runs yet today!' : 'No solves yet today!'}
               </Text>
               <Text style={[styles.stateBody, { color: palette.textSecondary }]}>
-                Be the first frog to claim the #1 spot on today&apos;s board.
+                {isRushMode
+                  ? 'Be the first frog to race the 60-second clock today.'
+                  : "Be the first frog to claim the #1 spot on today's board."}
               </Text>
               <TouchableOpacity
                 style={[styles.ctaBtn, { backgroundColor: palette.accent }]}
-                onPress={() => router.navigate('/')}
+                onPress={() => router.navigate(isRushMode ? ('/rush' as any) : '/')}
                 accessibilityRole="button"
               >
-                <Text style={styles.ctaBtnText}>PLAY TODAY&apos;S PUZZLE</Text>
+                <Text style={styles.ctaBtnText}>
+                  {isRushMode ? 'PLAY DAILY RUSH' : "PLAY TODAY'S PUZZLE"}
+                </Text>
               </TouchableOpacity>
             </View>
           }
@@ -653,7 +850,7 @@ const styles = StyleSheet.create({
   headerOuter: {
     width: '100%',
     borderBottomWidth: 1,
-    paddingBottom: 14,
+    paddingBottom: 12,
     paddingHorizontal: 16,
     alignItems: 'center',
   },
@@ -697,6 +894,29 @@ const styles = StyleSheet.create({
   },
   refreshedText: {
     fontSize: 12,
+    fontWeight: '800',
+  },
+  modeSwitcher: {
+    width: '100%',
+    maxWidth: MAX_CONTENT_WIDTH,
+    flexDirection: 'row',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 3,
+    gap: 4,
+    marginTop: 10,
+  },
+  modeSwitchBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 9,
+  },
+  modeSwitchText: {
+    fontSize: 13,
     fontWeight: '800',
   },
   listContent: {
@@ -763,6 +983,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  wordsPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  wordsPillText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
   scoreText: {
     fontSize: 16,

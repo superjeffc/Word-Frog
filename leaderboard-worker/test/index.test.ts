@@ -133,3 +133,182 @@ describe('leaderboard-worker POST /submit profanity filter', () => {
     expect(insertedRows[0].username).toBe(expectedStored);
   });
 });
+
+describe('leaderboard-worker Daily Rush endpoints', () => {
+  function createRushMockEnv() {
+    const rushRows: {
+      username: string;
+      score: number;
+      words_solved: number;
+      best_streak: number;
+      guesses: number;
+      peeks: number;
+      skips: number;
+      duration_seconds: number;
+      game_date: string;
+      uuid?: string;
+    }[] = [];
+
+    const mockDB = {
+      prepare: jest.fn((sql: string) => ({
+        bind: (...args: any[]) => ({
+          first: async () => {
+            if (sql.includes('COUNT(*) as total_today') && sql.includes('rush_leaderboard')) {
+              return { total_today: rushRows.length };
+            }
+            if (sql.includes('LOWER(username) = LOWER(?)') && sql.includes('rush_leaderboard')) {
+              return (
+                rushRows.find((r) => r.username.toLowerCase() === String(args[1]).toLowerCase()) ||
+                null
+              );
+            }
+            if (sql.includes('COUNT(*) + 1 as rank') && sql.includes('rush_leaderboard')) {
+              return { rank: 12 };
+            }
+            return null;
+          },
+          all: async () => {
+            if (sql.includes('FROM rush_leaderboard')) {
+              return { results: rushRows };
+            }
+            return { results: [] };
+          },
+          run: async () => {
+            if (sql.includes('INSERT INTO rush_leaderboard')) {
+              rushRows.push({
+                username: args[0],
+                score: args[1],
+                words_solved: args[2],
+                best_streak: args[3],
+                guesses: args[4],
+                peeks: args[5],
+                skips: args[6],
+                duration_seconds: args[7],
+                game_date: args[8],
+                uuid: args[9],
+              });
+            }
+            return { meta: { changes: 1 } };
+          },
+        }),
+        first: async () => null,
+        all: async () => ({ results: [] }),
+        run: async () => ({ meta: { changes: 1 } }),
+      })),
+    };
+
+    const mockKV = {
+      get: jest.fn(async () => '42'),
+      put: jest.fn(async () => {}),
+    };
+
+    return {
+      env: {
+        DB: mockDB as unknown as D1Database,
+        STATS_KV: mockKV as unknown as KVNamespace,
+      } as Env,
+      ctx: {
+        waitUntil: jest.fn(),
+        passThroughOnException: jest.fn(),
+      } as unknown as ExecutionContext,
+      rushRows,
+    };
+  }
+
+  it('rejects profane usernames and invalid scores on POST /rush-submit', async () => {
+    const { env, ctx, rushRows } = createRushMockEnv();
+
+    const profaneRes = await worker.fetch(
+      new Request('https://wordfrogleaderboard.superjeffc.com/rush-submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'sh1t#ABC123',
+          score: 1200,
+          date: '2026-12-22',
+          uuid: '33333333-3333-3333-3333-333333333333',
+        }),
+      }),
+      env,
+      ctx
+    );
+    expect(profaneRes.status).toBe(400);
+    expect(await profaneRes.json()).toEqual({
+      error: PROFANITY_ERROR_MESSAGE,
+      code: 'PROFANITY_NOT_ALLOWED',
+    });
+
+    const badScoreRes = await worker.fetch(
+      new Request('https://wordfrogleaderboard.superjeffc.com/rush-submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'Jeff#ABC123',
+          score: -50,
+          date: '2026-12-22',
+        }),
+      }),
+      env,
+      ctx
+    );
+    expect(badScoreRes.status).toBe(400);
+    expect(rushRows).toHaveLength(0);
+  });
+
+  it('persists Rush runs and returns masked top entries and user_rank on GET /rush-leaderboard', async () => {
+    const { env, ctx, rushRows } = createRushMockEnv();
+
+    const submitRes = await worker.fetch(
+      new Request('https://wordfrogleaderboard.superjeffc.com/rush-submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'Jeff#ABC123',
+          score: 1425,
+          words_solved: 7,
+          best_streak: 5,
+          guesses: 21,
+          peeks: 1,
+          skips: 1,
+          duration_seconds: 102,
+          date: '2026-12-22',
+          uuid: '44444444-4444-4444-4444-444444444444',
+        }),
+      }),
+      env,
+      ctx
+    );
+    expect(submitRes.status).toBe(201);
+    expect(rushRows).toHaveLength(1);
+
+    // Also add an anonymous UUID run to verify privacy masking
+    rushRows.push({
+      username: '55555555-5555-5555-5555-555555555555',
+      score: 600,
+      words_solved: 3,
+      best_streak: 2,
+      guesses: 10,
+      peeks: 0,
+      skips: 0,
+      duration_seconds: 75,
+      game_date: '2026-12-22',
+      uuid: '55555555-5555-5555-5555-555555555555',
+    });
+
+    const getRes = await worker.fetch(
+      new Request(
+        'https://wordfrogleaderboard.superjeffc.com/rush-leaderboard?date=2026-12-22&v=2&username=Jeff%23ABC123'
+      ),
+      env,
+      ctx
+    );
+    expect(getRes.status).toBe(200);
+    const json = (await getRes.json()) as any;
+    expect(json.players).toHaveLength(2);
+    expect(json.players[0].username).toBe('Jeff#ABC123');
+    expect(json.players[0].words_solved).toBe(7);
+    expect(json.players[1].username).toBe('Anonymous Frog');
+    expect(json.stats).toEqual({ total_today: 2, total_all_time: 42 });
+    expect(json.user_rank).toMatchObject({ rank: 12, username: 'Jeff#ABC123', score: 1425 });
+  });
+});

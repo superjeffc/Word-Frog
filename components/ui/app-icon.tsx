@@ -29,7 +29,9 @@ export type AppIconName =
   | 'x'
   | 'chevron-down'
   | 'chevron-up'
-  | 'external-link';
+  | 'external-link'
+  | 'zap'
+  | 'play';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -66,6 +68,8 @@ const IONICON_MAP: Record<AppIconName, React.ComponentProps<typeof Ionicons>['na
   'chevron-down': 'chevron-down',
   'chevron-up': 'chevron-up',
   'external-link': 'open-outline',
+  zap: 'flash-outline',
+  play: 'play-outline',
 };
 
 export function AppIcon({ name, size = 18, color = '#2e7d32', style }: AppIconProps) {

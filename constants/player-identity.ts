@@ -19,6 +19,7 @@ export {
 export const LAST_FROG_NAME_KEY = 'last_frog_name';
 export const FROG_NAME_TAGS_KEY = 'frog_name_tags';
 export const SOLVED_DATES_BY_IDENTITY_KEY = 'solved_dates_by_identity';
+export const RUSH_DATES_BY_IDENTITY_KEY = 'rush_dates_by_identity';
 export const LEGACY_LAST_SOLVED_DATE_KEY = 'last_solved_date';
 
 export type ParsedPlayerIdentity = {
@@ -197,6 +198,29 @@ export const hasIdentitySolvedDate = async (nameToCheck: string, targetDate: str
   }
 
   return false;
+};
+
+export const markIdentityRushDate = async (name: string, date: string): Promise<void> => {
+  const identityKey = getIdentityKey(name);
+  if (!identityKey || !date) return;
+
+  const rushDates = await readJsonRecord(RUSH_DATES_BY_IDENTITY_KEY);
+  if (rushDates[identityKey] !== date) {
+    rushDates[identityKey] = date;
+    await AsyncStorage.setItem(RUSH_DATES_BY_IDENTITY_KEY, JSON.stringify(rushDates));
+  }
+  await rememberNameTag(name);
+};
+
+export const hasIdentityRushedDate = async (
+  nameToCheck: string,
+  targetDate: string
+): Promise<boolean> => {
+  const identityKey = getIdentityKey(nameToCheck);
+  if (!identityKey || !targetDate) return false;
+
+  const rushDates = await readJsonRecord(RUSH_DATES_BY_IDENTITY_KEY);
+  return rushDates[identityKey] === targetDate;
 };
 
 export const resolvePlayerName = async (

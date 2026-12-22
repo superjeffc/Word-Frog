@@ -15,7 +15,7 @@ import { useAppTheme } from '@/hooks/theme-context';
 
 interface RulesModalProps {
   visible: boolean;
-  mode: 'daily' | 'practice';
+  mode: 'daily' | 'practice' | 'rush';
   hasStarted: boolean;
   onClose: () => void;
 }
@@ -46,7 +46,12 @@ export function RulesModal({ visible, mode, hasStarted, onClose }: RulesModalPro
     ? 'GOT IT'
     : mode === 'daily'
     ? "LET'S JUMP IN!"
+    : mode === 'rush'
+    ? 'READY TO RUSH!'
     : 'START PRACTICING!';
+
+  const modalTitle =
+    mode === 'daily' ? 'How to Play' : mode === 'rush' ? 'Daily Rush' : 'Practice Mode';
 
   return (
     <Modal
@@ -64,7 +69,7 @@ export function RulesModal({ visible, mode, hasStarted, onClose }: RulesModalPro
         >
           <View style={styles.titleRow}>
             <Text style={[styles.title, { color: palette.titleText }]}>
-              {mode === 'daily' ? 'How to Play' : 'Practice Mode'}
+              {modalTitle}
             </Text>
             <Image
               source={require('../../assets/images/froghead.webp')}
@@ -117,6 +122,46 @@ export function RulesModal({ visible, mode, hasStarted, onClose }: RulesModalPro
                 >
                   <Text style={[styles.tipText, { color: palette.accentText }]}>
                     <Text style={styles.bold}>Pro Tip:</Text> Short valid prefix words still advance the frog one letter—save big guesses for when you think you have the secret word!
+                  </Text>
+                </View>
+              </View>
+            ) : mode === 'rush' ? (
+              <View style={styles.ruleSection}>
+                <Text style={[styles.goalText, { color: palette.accentText }]}>
+                  Race the <Text style={styles.bold}>60-Second Clock</Text> across a rapid-fire pond of words!
+                </Text>
+
+                <Text style={[styles.ruleItem, { color: palette.textPrimary }]}>
+                  <Text style={styles.bold}>1. Same Word Frog Rules: </Text>
+                  Submit any valid word starting with the shown letters to reveal the next letter—or type the exact word anytime to solve it!
+                </Text>
+
+                <Text style={[styles.ruleItem, { color: palette.textPrimary }]}>
+                  <Text style={styles.bold}>2. Refill the Clock: </Text>
+                  Every solved word refills <Text style={styles.bold}>+8s</Text> (tapering after 10 &amp; 20 words, capped at 60s) and builds your streak bonus.
+                </Text>
+
+                <Text style={[styles.ruleItem, { color: palette.textPrimary }]}>
+                  <Text style={styles.bold}>3. Fast Scoring: </Text>
+                  Earn <Text style={styles.bold}>100 pts</Text> per solve, <Text style={styles.bold}>+25 pts</Text> per unrevealed letter for bold early leaps, and up to <Text style={styles.bold}>+125 pts</Text> streak bonus!
+                </Text>
+
+                <Text style={[styles.ruleItem, { color: palette.textPrimary }]}>
+                  <Text style={styles.bold}>4. Instant Rescue: </Text>
+                  Tap <Text style={styles.bold}>Peek (-4s)</Text> to reveal a letter right away, or <Text style={styles.bold}>Skip (-8s)</Text> to jump to the next word (resets streak).
+                </Text>
+
+                <View
+                  style={[
+                    styles.tipBox,
+                    {
+                      backgroundColor: palette.accentSoftBg,
+                      borderLeftColor: palette.accent,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.tipText, { color: palette.accentText }]}>
+                    <Text style={styles.bold}>Fair Daily Competition:</Text> Everyone faces the exact same escalating word deck in Daily Rush (1 ranked run per day). Switch to Random Rush anytime for unlimited blitz practice!
                   </Text>
                 </View>
               </View>

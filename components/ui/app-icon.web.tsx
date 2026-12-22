@@ -216,6 +216,10 @@ function renderPaths(name: AppIconName): React.ReactNode {
           <line x1="10" y1="14" x2="21" y2="3" />
         </>
       );
+    case 'zap':
+      return <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />;
+    case 'play':
+      return <polygon points="6 4 20 12 6 20 6 4" />;
   }
 }
 

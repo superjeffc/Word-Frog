@@ -27,10 +27,17 @@ export const ROUTE_SEO = {
     canonicalUrl: `${SITE_URL}/practice`,
     robots: DEFAULT_ROBOTS,
   },
+  rush: {
+    title: 'Daily Rush — 60-Second Word Blitz & Leaderboard | Word Frog',
+    description:
+      'Race the 60-second clock in Word Frog Daily Rush! Solve as many synchronized daily words as you can, earn time refills and streak bonuses, and compete on the Daily Rush leaderboard.',
+    canonicalUrl: `${SITE_URL}/rush`,
+    robots: DEFAULT_ROBOTS,
+  },
   leaderboard: {
     title: 'Daily Leaderboard — Global Top Scores | Word Frog',
     description:
-      "Check today's global Word Frog leaderboard! See top daily puzzle scores, turn efficiency rankings, daily completion counts, and all-time words solved worldwide.",
+      "Check today's global Word Frog leaderboard! See top daily puzzle scores, Daily Rush blitz rankings, daily completion counts, and all-time words solved worldwide.",
     canonicalUrl: `${SITE_URL}/leaderboard`,
     robots: DEFAULT_ROBOTS,
   },
@@ -63,6 +70,8 @@ export function getSeoForPathname(pathname?: string): RouteSeoConfig {
     case '/':
     case '/index':
       return ROUTE_SEO.home;
+    case '/rush':
+      return ROUTE_SEO.rush;
     case '/practice':
       return ROUTE_SEO.practice;
     case '/leaderboard':

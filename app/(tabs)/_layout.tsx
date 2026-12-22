@@ -47,8 +47,8 @@ export default function TabLayout() {
           marginBottom: 0,
         },
         tabBarLabelStyle: {
-          fontSize: 11,
-          lineHeight: 15,
+          fontSize: 10,
+          lineHeight: 14,
           fontWeight: '700',
           marginTop: 2,
           marginBottom: 0,
@@ -63,6 +63,19 @@ export default function TabLayout() {
           tabBarIcon: ({ color }) => (
             <AppIcon
               name="calendar"
+              size={20}
+              color={typeof color === 'string' ? color : palette.tabInactive}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="rush"
+        options={{
+          title: 'Rush',
+          tabBarIcon: ({ color }) => (
+            <AppIcon
+              name="zap"
               size={20}
               color={typeof color === 'string' ? color : palette.tabInactive}
             />
