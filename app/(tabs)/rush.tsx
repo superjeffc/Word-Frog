@@ -1887,13 +1887,7 @@ export default function RushScreen() {
       </ScrollView>
 
       {showKeyboard ? (
-        <View
-          style={[
-            styles.keyboardDock,
-            { backgroundColor: palette.pageBg, borderTopColor: palette.divider },
-          ]}
-          testID="rush-keyboard-dock"
-        >
+        <View style={styles.keyboardDock} testID="rush-keyboard-dock">
           <GameKeyboard
             onKeyPress={handleKeyPress}
             onClear={handleClearInput}
@@ -1952,13 +1946,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
+    flexGrow: 1,
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingTop: 4,
     paddingBottom: 24,
   },
   scrollContentPlaying: {
-    paddingBottom: 10,
+    paddingBottom: 12,
   },
   contentColumn: {
     width: '100%',
@@ -2158,9 +2153,8 @@ const styles = StyleSheet.create({
   keyboardDock: {
     width: '100%',
     alignItems: 'center',
-    borderTopWidth: 1,
-    paddingTop: 8,
-    paddingBottom: Platform.OS === 'web' ? 10 : 8,
-    paddingHorizontal: 4,
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    paddingBottom: 44,
   },
 });

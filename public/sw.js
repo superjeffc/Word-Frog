@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wordfrog-shell-v2';
+const CACHE_NAME = 'wordfrog-shell-v3';
 const PRECACHE_URLS = [
   '/',
   '/site.webmanifest',

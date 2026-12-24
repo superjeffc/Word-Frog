@@ -91,6 +91,13 @@ describe('RushScreen gameplay & Daily Rush leaderboard flow', () => {
 
     await findByTestId('rush-hud');
     await findByText('5 letters. Starts with "W"');
+    expect(getByTestId('rush-keyboard-dock').props.style).toEqual(
+      expect.objectContaining({
+        paddingHorizontal: 10,
+        paddingTop: 6,
+        paddingBottom: 44,
+      })
+    );
 
     // Type exact word WATER on turn 1 (4 unrevealed letters -> 100 + 100 = 200 pts)
     await fireEvent.press(getByText('A'));
