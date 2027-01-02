@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.superjeffc.wordfrog",
+      "sha256_cert_fingerprints": [
+        "F1:B0:8A:86:32:ED:12:03:DD:48:95:D3:67:E3:C2:20:58:C6:8F:13:CC:C8:E2:F2:D9:CB:06:6A:FB:67:46:CB"
+      ]
+    }
+  }
+]

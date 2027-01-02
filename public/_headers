@@ -8,9 +8,18 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://wordfrogwordoftheday.superjeffc.com https://wordfrogleaderboard.superjeffc.com https://word-frog-dictionary-api.superjeffc.workers.dev; worker-src 'self'; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'
 
-# Always check service worker updates fresh
+# Always check service worker, manifest, and Digital Asset Links fresh
 /sw.js
   ! Cache-Control
+  Cache-Control: no-cache
+
+/site.webmanifest
+  ! Cache-Control
+  Cache-Control: no-cache
+
+/.well-known/assetlinks.json
+  ! Cache-Control
+  Content-Type: application/json
   Cache-Control: no-cache
 
 # Content-hashed Expo JS/CSS bundles and static assets can be cached immutably for 1 year

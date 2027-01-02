@@ -1402,7 +1402,7 @@ export default function App() {
       window.location.reload();
       return;
     }
-    Linking.openURL('https://play.google.com/store/apps/details?id=com.jeffreychan.wordfrog').catch(
+    Linking.openURL('https://play.google.com/store/apps/details?id=com.superjeffc.wordfrog').catch(
       () => {}
     );
   };

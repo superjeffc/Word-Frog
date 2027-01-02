@@ -54,7 +54,7 @@ const STRUCTURED_DATA = {
     'Free browser and mobile gameplay with zero data collection',
   ],
   sameAs: [
-    'https://play.google.com/store/apps/details?id=com.jeffreychan.wordfrog',
+    'https://play.google.com/store/apps/details?id=com.superjeffc.wordfrog',
   ],
 };
 
@@ -102,7 +102,7 @@ export default function Root({ children, pathname }: RootProps) {
         <meta name="mobile-web-app-capable" content="yes" />
         <meta
           name="google-play-app"
-          content="app-id=com.jeffreychan.wordfrog"
+          content="app-id=com.superjeffc.wordfrog"
         />
 
         {/* Favicons & Web App Manifest */}
@@ -111,13 +111,13 @@ export default function Root({ children, pathname }: RootProps) {
         <link
           rel="icon"
           type="image/png"
-          href="/favicon-96x96.png"
+          href="/favicon-96x96.png?v=2"
           sizes="96x96"
         />
         <link
           rel="apple-touch-icon"
           sizes="180x180"
-          href="/apple-touch-icon.png"
+          href="/apple-touch-icon.png?v=2"
         />
         <link rel="manifest" href="/site.webmanifest" />
 

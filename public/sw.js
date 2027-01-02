@@ -1,12 +1,14 @@
-const CACHE_NAME = 'wordfrog-shell-v3';
+const CACHE_NAME = 'wordfrog-shell-v4';
 const PRECACHE_URLS = [
   '/',
   '/site.webmanifest',
   '/favicon.ico',
-  '/favicon-96x96.png',
-  '/apple-touch-icon.png',
-  '/web-app-manifest-192x192.png',
-  '/web-app-manifest-512x512.png',
+  '/favicon-96x96.png?v=2',
+  '/apple-touch-icon.png?v=2',
+  '/web-app-manifest-192x192.png?v=2',
+  '/web-app-manifest-512x512.png?v=2',
+  '/icon-maskable-192.png?v=2',
+  '/icon-maskable-512.png?v=2',
 ];
 
 const STATIC_ASSET_RE = /\.(?:png|ico|svg|jpg|jpeg|webp|webmanifest)$/i;
@@ -58,6 +60,7 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/cdn-cgi/') ||
+    url.pathname.startsWith('/.well-known/') ||
     url.pathname === '/sw.js' ||
     url.pathname === '/version.json' ||
     request.cache === 'no-store'

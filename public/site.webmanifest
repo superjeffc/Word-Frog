@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Word Frog — Daily Word Guessing Game",
   "short_name": "Word Frog",
-  "description": "Guess the daily secret word in as few turns as possible! Reveal letters with strategic prefix guesses, practice unlimited random words, and compete on global leaderboards.",
+  "description": "Guess the daily secret word in as few turns as possible! Reveal letters with strategic prefix guesses, play Daily Rush blitz, train in unlimited practice, and compete on global leaderboards.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -13,31 +13,31 @@
   "background_color": "#f1f8e9",
   "icons": [
     {
-      "src": "/favicon-96x96.png",
+      "src": "/favicon-96x96.png?v=2",
       "sizes": "96x96",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/web-app-manifest-192x192.png",
+      "src": "/web-app-manifest-192x192.png?v=2",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/web-app-manifest-192x192.png",
+      "src": "/icon-maskable-192.png?v=2",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/web-app-manifest-512x512.png",
+      "src": "/web-app-manifest-512x512.png?v=2",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/web-app-manifest-512x512.png",
+      "src": "/icon-maskable-512.png?v=2",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

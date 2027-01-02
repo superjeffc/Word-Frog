@@ -25,9 +25,25 @@ const THEME_OPTIONS: { key: ThemePreference; label: string }[] = [
   { key: 'dark', label: 'Dark' },
 ];
 
+function detectStandaloneOrTwa(): boolean {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return false;
+  try {
+    if (window.matchMedia?.('(display-mode: standalone)')?.matches) return true;
+    if (window.matchMedia?.('(display-mode: fullscreen)')?.matches) return true;
+    if ((window.navigator as { standalone?: boolean })?.standalone === true) return true;
+    if (typeof document !== 'undefined' && document.referrer.startsWith('android-app://')) {
+      return true;
+    }
+  } catch {
+    // Ignore browser API errors
+  }
+  return false;
+}
+
 export default function AboutScreen() {
   const { palette, preference, isChristmas, setPreference } = useAppTheme();
   const insets = useSafeInsets();
+  const isStandaloneApp = React.useMemo(() => detectStandaloneOrTwa(), []);
 
   const openPayPalLink = () => {
     Linking.openURL('https://paypal.me/superjeffc');
@@ -37,6 +53,12 @@ export default function AboutScreen() {
   };
   const openPortfolio = () => {
     Linking.openURL('https://superjeffc.com');
+  };
+  const openPrivacyPolicy = () => {
+    Linking.openURL('https://superjeffc.com/privacy');
+  };
+  const openTerms = () => {
+    Linking.openURL('https://superjeffc.com/terms');
   };
 
   return (
@@ -138,10 +160,23 @@ export default function AboutScreen() {
             display name and daily score are sent to show on the public leaderboard; personal
             streaks and stats stay stored locally on your device.
           </Text>
+          <View style={styles.legalLinksRow}>
+            <TouchableOpacity onPress={openPrivacyPolicy} accessibilityRole="link">
+              <Text style={[styles.legalLinkText, { color: palette.accentText }]}>
+                Privacy Policy
+              </Text>
+            </TouchableOpacity>
+            <Text style={{ color: palette.textMuted }}>·</Text>
+            <TouchableOpacity onPress={openTerms} accessibilityRole="link">
+              <Text style={[styles.legalLinkText, { color: palette.accentText }]}>
+                Terms of Service
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {/* Donation Section */}
-        {Platform.OS === 'web' ? (
+        {/* Donation Section (hidden inside Android TWA / installed standalone PWAs) */}
+        {Platform.OS === 'web' && !isStandaloneApp ? (
           <View
             style={[
               styles.card,
@@ -291,5 +326,17 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 15,
     fontWeight: '800',
+  },
+  legalLinksRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 12,
+  },
+  legalLinkText: {
+    fontSize: 13,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
 });

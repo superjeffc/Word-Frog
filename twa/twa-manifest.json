@@ -1,0 +1,52 @@
+{
+  "packageId": "com.superjeffc.wordfrog",
+  "host": "wordfrog.superjeffc.com",
+  "name": "Word Frog",
+  "launcherName": "Word Frog",
+  "display": "standalone",
+  "themeColor": "#537C38",
+  "themeColorDark": "#162214",
+  "navigationColor": "#F1F8E9",
+  "navigationColorDark": "#162214",
+  "navigationDividerColor": "#F1F8E9",
+  "navigationDividerColorDark": "#162214",
+  "backgroundColor": "#F1F8E9",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://wordfrog.superjeffc.com/web-app-manifest-512x512.png?v=2",
+  "maskableIconUrl": "https://wordfrog.superjeffc.com/icon-maskable-512.png?v=2",
+  "monochromeIconUrl": "",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "/home/superjeffreyc_cs/.keystores/wordfrog-twa.keystore",
+    "alias": "wordfrog-upload"
+  },
+  "appVersionCode": 1,
+  "appVersionName": "1.1.0",
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://wordfrog.superjeffc.com/site.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://wordfrog.superjeffc.com/",
+  "minSdkVersion": 24,
+  "orientation": "default",
+  "fingerprints": [
+    {
+      "name": "Upload Key",
+      "value": "F1:B0:8A:86:32:ED:12:03:DD:48:95:D3:67:E3:C2:20:58:C6:8F:13:CC:C8:E2:F2:D9:CB:06:6A:FB:67:46:CB"
+    }
+  ],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "appVersion": "1.1.0"
+}
